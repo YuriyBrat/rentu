@@ -9,6 +9,8 @@ import {
    DialogContent,
    DialogTitle,
    CircularProgress,
+   Checkbox,
+   FormControlLabel,
    MenuItem,
    Stack,
    TextField,
@@ -102,8 +104,9 @@ export function buildInitialStatusForm(item) {
    const allowedStatuses = STATUS_OPTIONS.map((option) => option.value);
    const contactType = item?.attrs?.contactType || item?.reviewStatus;
    const market = getParsingMarketState(item);
-   const status = item?.propertyId?.actualityGroup === 'inactive' ? 'inactive'
-      : item?.propertyId?.actualityGroup === 'paused' ? 'paused'
+   const group = item?.actualityGroup || item?.propertyId?.actualityGroup;
+   const status = group === 'inactive' ? 'inactive'
+      : group === 'paused' ? 'paused'
       : item?.stage === 'qualified'
       ? 'base'
       : allowedStatuses.includes(item?.stage)
@@ -120,7 +123,7 @@ export function buildInitialStatusForm(item) {
       nextContactAt: '',
       scheduleFollowup: false,
       submissionId: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
-      duplicatePropertyId: item?.duplicatePropertyId?._id || item?.duplicatePropertyId || item?.phoneIntel?.relatedObjects?.[0]?._id || '',
+      duplicateOf: item?.duplicateOf?._id || item?.duplicateOf || '',
       marketGroup: status === 'inactive' ? 'inactive' : status === 'paused' ? 'paused' : 'active',
       marketReason: market?.reason || (['inactive', 'paused'].includes(status) ? 'unknown' : ''),
       callCenter: {
@@ -161,6 +164,7 @@ export default function ParsingStatusDialog({
    reservingInspection,
    canRecordCall = true,
    contactSaved = false,
+   onOpenObject,
 }) {
    const fieldSx = getFieldSx(theme, mode);
    const phone = getPhoneValidation(form?.phone);
@@ -175,7 +179,7 @@ export default function ParsingStatusDialog({
          (!!canReserveInspection && ['raw', 'base'].includes(parsingStage))
       );
    const possibleObjects = [
-      ...(item?.phoneIntel?.relatedObjects || []),
+      ...(item?.duplicateOf?._id ? [item.duplicateOf] : []),
       ...(duplicateCandidates || []),
    ].filter((property, index, list) => property?._id && list.findIndex((x) => x?._id === property._id) === index);
 
@@ -215,32 +219,12 @@ export default function ParsingStatusDialog({
                <Typography component="span" sx={{ fontWeight: 950, fontSize: { xs: 17, sm: 20 } }}>
                   {noAnswer ? 'Недодзвін' : 'Результат контакту й статус об’єкта'}
                </Typography>
-               {showReserveInspection && (
-                  <Button
-                     onClick={onReserveInspection}
-                     disabled={saving || reservingInspection}
-                     startIcon={<DriveEtaRoundedIcon />}
-                     sx={{
-                        borderRadius: 3,
-                        fontWeight: 950,
-                        color: '#083344',
-                        bgcolor: '#67e8f9',
-                        border: '1px solid rgba(34,211,238,0.82)',
-                        whiteSpace: 'nowrap',
-                        boxShadow: '0 8px 22px rgba(34,211,238,0.20)',
-                        '&:hover': { bgcolor: '#22d3ee' },
-                     }}
-                  >
-                     ЇДУ НА ОГЛЯД
-                  </Button>
-               )}
             </Stack>
          </DialogTitle>
          <DialogContent>
             <Stack spacing={1.4} sx={{ mt: 0.5 }}>
                {!!error && <Alert severity="error" sx={{ borderRadius: 2 }}>{error}</Alert>}
-
-               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ xs: 'stretch', sm: 'center' }}>
+               <Box data-testid="parsing-contact-actions" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: { xs: 0.75, sm: 1.5 }, alignItems: 'stretch' }}>
                <Button
                   startIcon={<PhoneMissedRoundedIcon />}
                   onClick={() => onChange?.({
@@ -254,10 +238,13 @@ export default function ParsingStatusDialog({
                   disabled={saving || contactSaved || !canRecordCall}
                   aria-pressed={noAnswer}
                   title={noAnswer ? 'Повернути повну форму' : 'Зафіксувати недодзвін'}
-                  sx={{ alignSelf: { xs: 'flex-start', sm: 'center' }, minHeight: 40, flexShrink: 0, borderRadius: 2, textTransform: 'none', fontWeight: 850, color: '#f59e0b', border: '1px solid rgba(245,158,11,0.45)', bgcolor: noAnswer ? 'rgba(245,158,11,0.16)' : 'transparent' }}
+                  sx={{ justifySelf: 'start', minWidth: 0, minHeight: 44, px: { xs: 1, sm: 2 }, fontSize: { xs: 11, sm: 14 }, '& .MuiButton-startIcon': { mr: { xs: 0.5, sm: 1 }, '& svg': { fontSize: { xs: 16, sm: 20 } } }, borderRadius: 2, textTransform: 'none', fontWeight: 850, color: '#f59e0b', border: '1px solid rgba(245,158,11,0.45)', bgcolor: noAnswer ? 'rgba(245,158,11,0.16)' : 'transparent' }}
                >
                   Недодзвін
                </Button>
+               {onOpenObject && <Button variant="outlined" disabled={saving} onClick={onOpenObject} title="Результат огляду та картка об’єкта" sx={{ gridColumn: 2, minWidth: 0, borderRadius: 2, fontWeight: 850, textTransform: 'none', fontSize: { xs: 11, sm: 14 }, px: { xs: 0.75, sm: 2 } }}>Взяти в роботу</Button>}
+               {showReserveInspection && <Button onClick={onReserveInspection} disabled={saving || reservingInspection} startIcon={<DriveEtaRoundedIcon />} sx={{ gridColumn: 3, justifySelf: 'end', minWidth: 0, minHeight: 44, px: { xs: 0.75, sm: 2 }, fontSize: { xs: 11, sm: 14 }, '& .MuiButton-startIcon': { mr: { xs: 0.5, sm: 1 }, '& svg': { fontSize: { xs: 16, sm: 20 } } }, borderRadius: 2, fontWeight: 950, color: '#083344', bgcolor: '#67e8f9', border: '1px solid rgba(34,211,238,0.82)', boxShadow: '0 8px 22px rgba(34,211,238,0.20)', '&:hover': { bgcolor: '#22d3ee' } }}>ЇДУ НА ОГЛЯД</Button>}
+               </Box>
                {noAnswer && <TextField
                   label="Дата й час недодзвону"
                   type="datetime-local"
@@ -268,7 +255,6 @@ export default function ParsingStatusDialog({
                   disabled={saving || contactSaved}
                   sx={{ ...fieldSx, flex: 1, minWidth: 0 }}
                />}
-               </Stack>
 
                {noAnswer ? (
                   <Stack spacing={1} alignItems="flex-start">
@@ -377,11 +363,11 @@ export default function ParsingStatusDialog({
                      />
                      <TextField
                         select
-                        label="Оригінал у нашій базі"
-                        value={form?.duplicatePropertyId || ''}
-                        onChange={(e) => set('duplicatePropertyId', e.target.value)}
+                        label="Еталон у парсингу"
+                        value={form?.duplicateOf || ''}
+                        onChange={(e) => set('duplicateOf', e.target.value)}
                         sx={fieldSx}
-                        helperText="Для дубля треба привʼязати наш обʼєкт, щоб потім не плутатись."
+                        helperText="Обери ту саму квартиру. Нове оголошення також може стати еталоном; збіг телефону сам по собі цього не підтверджує."
                      >
                         <MenuItem value="">Не вибрано</MenuItem>
                         {possibleObjects.map((property) => (
@@ -390,6 +376,7 @@ export default function ParsingStatusDialog({
                            </MenuItem>
                         ))}
                      </TextField>
+                     <FormControlLabel control={<Checkbox checked={!!form?.confirmDraftMerge} onChange={event => set('confirmDraftMerge', event.target.checked)} />} label="Дозволити приєднання початкової картки Бази без фото й подій. Попередня картка збережеться в архіві." />
                   </Stack>
                )}
 

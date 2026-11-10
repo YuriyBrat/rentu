@@ -2,6 +2,7 @@ import Employee from '@/models/Employee';
 import Lead from '@/models/Lead';
 import Property from '@/models/Property';
 import { Types } from 'mongoose';
+import { ownsParsingIntake } from './parsingIdentity.mjs';
 
 export const CRM_ROLES = ['owner', 'admin', 'realtor', 'trainee', 'manager', 'marketing', 'callcenter', 'viewer'];
 export const ELEVATED_CRM_ROLES = ['owner', 'admin'];
@@ -129,6 +130,7 @@ export async function canManageEmployeeScope(sessionUser, employeeIds = []) {
 export async function canManageProperty(sessionUser, property) {
    if (!property) return false;
    if (isElevatedCrmUser(sessionUser)) return true;
+   if (ownsParsingIntake(sessionUser, property)) return true;
 
    const userId = String(sessionUser?.userId || '');
    if (property.owner && userId && idString(property.owner) === userId) return true;

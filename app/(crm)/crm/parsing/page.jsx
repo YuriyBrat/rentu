@@ -46,6 +46,8 @@ import ParsingStatusDialog, { buildInitialStatusForm } from './ParsingStatusDial
 import { CallCenterOverview, CallWorkflowDialogs, useCallCenter } from './CallCenterWorkspace';
 import { callClaimConflict } from '@/utils/crm/callCenter';
 import { getPhoneValidation } from '@/utils/crm/phone';
+import ParsingObjectDialog from '@/crm_components/ParsingObjectDialog';
+import { mergeCommunicationHistory } from '@/utils/crm/communicationOutcome.mjs';
 
 const DEMO_ITEMS = [
    {
@@ -116,6 +118,7 @@ const STAGE_OPTIONS = [
    ['base', 'БАЗА'],
    ['inspection_ready', 'Чекає огляд'],
    ['inspection_reserved', 'Їде на огляд'],
+   ['inspected', 'Оглянуті — не взято'],
    ['objects', 'Обʼєкти'],
    ['inactive', 'Неактуальні'],
    ['paused', 'Зупинені'],
@@ -538,6 +541,8 @@ export default function ParsingPage({ callCenterMode = false }) {
    const fieldSx = getFieldSx(theme, mode);
 
    const [q, setQ] = useState('');
+   const [phoneFilter, setPhoneFilter] = useState('');
+   const filtersBeforePhone = useRef(null);
    const [stage, setStage] = useState(callCenterMode ? 'raw' : 'all');
    const [callQueue, setCallQueue] = useState(callCenterMode ? 'new' : 'all');
    const [page, setPage] = useState(1);
@@ -569,6 +574,7 @@ export default function ParsingPage({ callCenterMode = false }) {
    const [communicationForm, setCommunicationForm] = useState(EMPTY_COMMUNICATION_FORM);
    const [communicationTarget, setCommunicationTarget] = useState(null);
    const [statusItem, setStatusItem] = useState(null);
+   const [objectLead, setObjectLead] = useState(null);
    const [statusForm, setStatusForm] = useState(null);
    const statusSavingRef = useRef(false);
    const statusOpeningRef = useRef(false);
@@ -603,6 +609,7 @@ export default function ParsingPage({ callCenterMode = false }) {
       try {
          const params = new URLSearchParams();
          if (q.trim()) params.set('q', q.trim());
+         if (phoneFilter) params.set('phone', phoneFilter);
          if (stage) params.set('stage', stage);
          if (source) params.set('source', source);
          if (communicationFilter) params.set('communicationFilter', communicationFilter);
@@ -628,7 +635,27 @@ export default function ParsingPage({ callCenterMode = false }) {
    };
 
    const workspace = useCallCenter({ overview: callCenterMode, onChange: () => load({ silent: true }) });
+   const togglePhoneFilter = value => {
+      const phone = getPhoneValidation(value);
+      if (!phone.isValid) return;
+      if (phoneFilter === phone.normalized) {
+         const previous = filtersBeforePhone.current;
+         setPhoneFilter(''); filtersBeforePhone.current = null;
+         if (previous) {
+            setQ(previous.q); setStage(previous.stage); setSource(previous.source);
+            setCallQueue(previous.callQueue); setCommunicationFilter(previous.communicationFilter);
+            setContactKind(previous.contactKind); setQualityFilters(previous.qualityFilters);
+         }
+      } else {
+         if (!filtersBeforePhone.current) filtersBeforePhone.current = { q, stage, source, callQueue, communicationFilter, contactKind, qualityFilters };
+         setPhoneFilter(phone.normalized);
+         setQ(''); setStage('all'); setSource('all'); setCallQueue('all');
+         setCommunicationFilter('all'); setContactKind('all'); setQualityFilters([]);
+      }
+      setPage(1);
+   };
    const chooseQueue = value => {
+      setPhoneFilter(''); filtersBeforePhone.current = null;
       setCallQueue(value);
       setStage(value === 'new' ? 'raw' : 'all');
       setPage(1);
@@ -645,9 +672,9 @@ export default function ParsingPage({ callCenterMode = false }) {
          clearTimeout(t);
          window.removeEventListener('online', load);
       };
-   }, [q, stage, source, communicationFilter, contactKind, qualityFilters, callQueue, page]);
+   }, [q, phoneFilter, stage, source, communicationFilter, contactKind, qualityFilters, callQueue, page]);
 
-   useEffect(() => { setPage(1); }, [q, stage, source, communicationFilter, contactKind, qualityFilters, callQueue]);
+   useEffect(() => { setPage(1); }, [q, phoneFilter, stage, source, communicationFilter, contactKind, qualityFilters, callQueue]);
 
    useEffect(() => {
       let alive = true;
@@ -675,13 +702,13 @@ export default function ParsingPage({ callCenterMode = false }) {
    const visibleItems = useMemo(() => {
       const sourceItems = items.length
          ? items
-         : loading || error || callCenterMode
+         : loading || error || callCenterMode || phoneFilter
             ? []
             : DEMO_ITEMS;
 
       if (!stage || stage === 'all') return sourceItems;
       return sourceItems.filter((item) => getParsingStageKey(item, reservationNow) === stage);
-   }, [items, loading, error, stage, reservationNow, callCenterMode]);
+   }, [items, loading, error, phoneFilter, stage, reservationNow, callCenterMode]);
 
    const stats = useMemo(() => {
       if (serverStats) return serverStats;
@@ -694,8 +721,8 @@ export default function ParsingPage({ callCenterMode = false }) {
 
    const patchItem = async (item, payload) => {
       if (String(item?._id || '').startsWith('demo-')) {
-         const demoPayload = payload?.action === 'moveToObjects'
-            ? { ...payload, stage: 'moved' }
+         const demoPayload = ['markBase', 'moveToObjects'].includes(payload?.action)
+            ? { ...payload, stage: 'qualified' }
             : payload;
 
          setItems((prev) => {
@@ -715,8 +742,8 @@ export default function ParsingPage({ callCenterMode = false }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'Не вдалося оновити оголошення');
 
-      setItems((prev) => prev.map((x) => x._id === item._id ? data.item : x));
-      if (selected?._id === item._id) setSelected(data.item);
+      setItems((prev) => prev.map((x) => x._id === item._id ? { ...x, ...data.item } : x));
+      if (selected?._id === item._id) setSelected(previous => ({ ...previous, ...data.item }));
       workspace.notify();
    };
 
@@ -750,7 +777,9 @@ export default function ParsingPage({ callCenterMode = false }) {
          const res = await fetch(`/api/crm/communications?${params.toString()}`, { cache: 'no-store' });
          const data = await res.json().catch(() => ({}));
          if (!res.ok) throw new Error(data?.error || 'Не вдалося завантажити комунікації');
-         setCommunications(Array.isArray(data?.items) ? data.items : []);
+         const history = Array.isArray(data?.items) ? data.items : [];
+         setCommunications(history);
+         setItems(previous => previous.map(current => String(current._id) === String(item._id) ? mergeCommunicationHistory(current, history) : current));
       } catch (e) {
          console.error(e);
          setError(e?.message || 'Не вдалося завантажити комунікації');
@@ -840,7 +869,9 @@ export default function ParsingPage({ callCenterMode = false }) {
                pageSize: '8',
                q: searchText,
             });
-            const res = await fetch(`/api/crm/properties?${params.toString()}`, { cache: 'no-store' });
+            params.set('exclude', statusItem._id);
+            params.set('includeNew', 'true');
+            const res = await fetch(`/api/crm/parsing/candidates?${params.toString()}`, { cache: 'no-store' });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data?.error || 'Не вдалося знайти обʼєкти');
             setDuplicateCandidates(Array.isArray(data?.items) ? data.items : []);
@@ -872,8 +903,8 @@ export default function ParsingPage({ callCenterMode = false }) {
          location_text: statusForm.location_text ?? (statusItem.callCenter?.verifiedAddressText?.trim() || statusItem.location_text || ''),
       };
 
-      if (!noAnswer && status === 'duplicate' && !statusForm.duplicatePropertyId) {
-         setStatusError('Для дубля треба вибрати оригінал у нашій базі.');
+      if (!noAnswer && status === 'duplicate' && !statusForm.duplicateOf) {
+         setStatusError('Для дубля треба вибрати еталон у парсингу.');
          return;
       }
 
@@ -947,7 +978,7 @@ export default function ParsingPage({ callCenterMode = false }) {
 
             await patchItem(statusItem, {
                ...detailsPatch,
-               action: 'moveToObjects',
+               action: 'markBase',
                actualityGroup,
                marketReason: statusForm.marketReason || '',
                callCenter: shouldSaveCallCenter ? statusForm.callCenter : undefined,
@@ -960,7 +991,7 @@ export default function ParsingPage({ callCenterMode = false }) {
                   status === 'fake' ? 'not_actual' :
                       status === 'duplicate' ? 'unknown' :
                          statusItem.reviewStatus,
-               duplicatePropertyId: status === 'duplicate' ? statusForm.duplicatePropertyId : statusItem.duplicatePropertyId,
+               ...(status === 'duplicate' ? { duplicateOf: statusForm.duplicateOf, confirmDraftMerge: !!statusForm.confirmDraftMerge } : {}),
                callCenter: shouldSaveCallCenter ? statusForm.callCenter : undefined,
             });
          }
@@ -1013,8 +1044,7 @@ export default function ParsingPage({ callCenterMode = false }) {
       if (!target) return;
 
       try {
-         // A manually added phone conversation confirms contact; missed attempts use the dedicated mode.
-         await createCommunication(target, communicationForm, communicationForm.type === 'call' ? { callCenter: { outcome: 'reached' } } : {});
+         await createCommunication(target, communicationForm);
          setOpenCommunicationDialog(false);
          setCommunicationTarget(null);
          setCommunicationForm(EMPTY_COMMUNICATION_FORM);
@@ -1112,7 +1142,7 @@ export default function ParsingPage({ callCenterMode = false }) {
 
    const handleMove = async (item) => {
       try {
-         await patchItem(item, { action: 'moveToObjects' });
+         await patchItem(item, { action: 'markBase' });
       } catch (e) {
          setError(e?.message || 'Не вдалося перенести в обʼєкти');
       }
@@ -1433,6 +1463,7 @@ export default function ParsingPage({ callCenterMode = false }) {
             <Tooltip title="Скинути фільтри">
                <IconButton
                   onClick={() => {
+                     setPhoneFilter(''); filtersBeforePhone.current = null;
                      setQ('');
                      setStage('all');
                      setSource('all');
@@ -1665,13 +1696,15 @@ export default function ParsingPage({ callCenterMode = false }) {
             </Alert>
          )}
 
-         {!items.length && !loading && !error && !callCenterMode && (
+         {!items.length && !loading && !error && !callCenterMode && !phoneFilter && (
             <Alert severity="info" sx={{ mb: 1.5, borderRadius: 2 }}>
                У базі поки немає записів, тому показую демо-рядки майбутнього потоку.
             </Alert>
          )}
 
          {!items.length && !loading && !error && callCenterMode && <Alert severity="info" sx={{ mb: 1.5, borderRadius: 2 }}>У цій черзі поки немає оголошень.</Alert>}
+         {phoneFilter && <Chip label={`Оголошення за номером: ${phoneFilter}`} onDelete={() => togglePhoneFilter(phoneFilter)} sx={{ mb: 1.5, color: theme.text, border: `1px solid ${theme.accent}`, bgcolor: theme.hover, '& .MuiChip-deleteIcon': { color: theme.textSoft } }} />}
+         {phoneFilter && !items.length && !loading && !error && !callCenterMode && <Alert severity="info" sx={{ mb: 1.5 }}>За цим номером оголошень не знайдено.</Alert>}
 
          <Stack spacing={0.85}>
             {visibleItems.map((item) => (
@@ -1683,6 +1716,8 @@ export default function ParsingPage({ callCenterMode = false }) {
                    onStatus={openStatus}
                    onHistory={openHistory}
                   onQuickCommunication={openQuickCommunication}
+                  onPhoneFilter={togglePhoneFilter}
+                  activePhone={phoneFilter}
                   onEdit={openEdit}
                    onDelete={setDeleteItem}
                    canDelete={canDeleteParsing}
@@ -2510,6 +2545,11 @@ export default function ParsingPage({ callCenterMode = false }) {
           <ParsingStatusDialog
             open={!!statusItem}
             item={statusItem}
+             onOpenObject={['owner', 'admin', 'manager', 'realtor'].includes(currentUser?.role) ? async () => {
+                if (statusItem?.callQueue?.ownerKey === workspace.actor?.key) await workspace.mutate(statusItem, { action: 'release' }).catch(() => {});
+                setObjectLead(statusItem);
+                setStatusItem(null); setStatusForm(null);
+             } : undefined}
              form={statusForm}
              onChange={setStatusForm}
              onClose={() => {
@@ -2536,6 +2576,8 @@ export default function ParsingPage({ callCenterMode = false }) {
             duplicateLoading={duplicateLoading}
             onDuplicateSearchChange={setDuplicateSearch}
          />
+
+         {objectLead && <ParsingObjectDialog key={objectLead._id} leadId={objectLead._id} onClose={() => setObjectLead(null)} onSaved={() => load()} />}
 
          <Drawer
             anchor="right"

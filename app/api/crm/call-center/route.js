@@ -6,6 +6,7 @@ import CRMActivityLog from '@/models/CRMActivityLog';
 import { getSessionUser } from '@/utils/getSessionUser';
 import { CALL_CENTER_ROLES, getCallActor, getNewCallQueueFilter, callPeriodStart, kyivDateKey } from '@/utils/crm/callCenter';
 import { cachedCRMQuery } from '@/utils/crm/queryCache';
+import { retryCallQueueStages } from '@/utils/crm/communicationOutcome.mjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -65,7 +66,7 @@ export async function GET(request) {
                   { $or: [{ 'inspectionReservation.expiresAt': null }, { 'inspectionReservation.expiresAt': { $lte: now } }] },
                ],
             } }, { $count: 'count' }],
-            retry: [{ $match: { 'callQueue.lastOutcome': { $in: ['no_answer', 'busy'] }, 'callQueue.nextContactAt': null } }, { $count: 'count' }],
+            retry: [{ $match: { 'callQueue.nextContactAt': null } }, ...retryCallQueueStages(Communication.collection?.name), { $count: 'count' }],
             mine: [{ $match: { 'callQueue.ownerKey': actor.key, 'callQueue.expiresAt': { $gt: now } } }, { $count: 'count' }],
             callbacks: [{ $match: { 'callQueue.callbackOwnerKey': actor.key, 'callQueue.nextContactAt': { $ne: null } } }, { $count: 'count' }],
             overdue: [{ $match: { 'callQueue.callbackOwnerKey': actor.key, 'callQueue.nextContactAt': { $lte: now, $ne: null } } }, { $count: 'count' }],

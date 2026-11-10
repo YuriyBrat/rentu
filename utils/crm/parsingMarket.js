@@ -9,8 +9,8 @@ export const PARSING_MARKET_REASONS = {
 };
 
 export function getParsingMarketState(item) {
-   const property = item?.propertyId;
-   if (item?.stage !== 'moved' || !property || typeof property !== 'object') return null;
+   const property = item?.actualityGroup ? item : item?.propertyId;
+   if (!property || typeof property !== 'object') return null;
    const group = property.actualityGroup;
    const options = PARSING_MARKET_REASONS[group];
    if (!options) return null;

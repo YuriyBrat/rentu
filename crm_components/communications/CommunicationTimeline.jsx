@@ -2,6 +2,7 @@
 
 import { Box, Button, Chip, Stack, Typography } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import { communicationManagerName } from '@/utils/crm/communicationOutcome.mjs';
 import {
    getCommunicationToneMeta,
    getCommunicationTypeLabel,
@@ -20,11 +21,6 @@ function formatDateTime(value) {
    });
 }
 
-function getEmployeeName(employee) {
-   if (!employee) return '—';
-   return employee.fullName || [employee.surname, employee.name].filter(Boolean).join(' ') || employee.name || '—';
-}
-
 export default function CommunicationTimeline({
    items = [],
    loading = false,
@@ -38,7 +34,7 @@ export default function CommunicationTimeline({
             <Typography sx={{ color: theme.text, fontWeight: 950 }}>
                Комунікації
             </Typography>
-            <Button
+            {onAdd && <Button
                startIcon={<AddRoundedIcon />}
                onClick={onAdd}
                sx={{
@@ -49,7 +45,7 @@ export default function CommunicationTimeline({
                }}
             >
                Додати
-            </Button>
+            </Button>}
          </Stack>
 
          {loading && (
@@ -114,7 +110,7 @@ export default function CommunicationTimeline({
                   </Typography>
 
                   <Typography sx={{ color: theme.textSoft, fontSize: 12, mt: 0.75 }}>
-                     Відповідальний: {getEmployeeName(item.responsibleEmployee)} · Внесено: {formatDateTime(item.createdAt)}
+                     Менеджер: {communicationManagerName(item) || '—'} · Внесено: {formatDateTime(item.createdAt)}
                   </Typography>
                </Box>
             );

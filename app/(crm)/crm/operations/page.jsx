@@ -1805,13 +1805,13 @@ function OperationRow({ item, theme, mode }) {
                )}
             </Box>
             <Stack spacing={0.4} sx={{ minWidth: 0 }}>
-               <Tooltip title={propertyTitle(item.property)}>
+               <Tooltip title={propertyTitle(item.property || item.review?.sourceLeadId)}>
                   <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 13, lineHeight: 1.2 }} noWrap>
-                     {propertyTitle(item.property)}
+                     {propertyTitle(item.property || item.review?.sourceLeadId)}
                      </Typography>
                </Tooltip>
                <Typography sx={{ color: theme.textSoft, fontSize: 12 }} noWrap>
-                  {propertyMeta(item.property)}
+                  {propertyMeta(item.property || item.review?.sourceLeadId)}
                </Typography>
                <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap>
                   <Chip size="small" label={STAGE_LABELS[item.propertyStage] || item.propertyStage || STAGE_LABELS[item.property?.actualityGroup] || 'стадія —'} sx={{ height: 22, color: theme.text, bgcolor: 'rgba(255,255,255,0.06)' }} />
@@ -2035,13 +2035,13 @@ function OperationRowCompact({ item, theme, mode, onEdit, onDelete, canManage = 
                   )}
                </Box>
                <Stack spacing={0.14} sx={{ minWidth: 0, justifyContent: 'flex-start', pt: 0 }}>
-                  <Tooltip title={propertyTitle(item.property)}>
+                  <Tooltip title={propertyTitle(item.property || item.review?.sourceLeadId)}>
                      <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 12.5, lineHeight: 1.14 }} noWrap>
-                        {propertyTitle(item.property)}
+                        {propertyTitle(item.property || item.review?.sourceLeadId)}
                      </Typography>
                   </Tooltip>
                   <Typography sx={{ color: theme.textSoft, fontSize: 11, fontWeight: 750, lineHeight: 1.16 }} noWrap>
-                     {propertyMeta(item.property) || 'характеристики не внесені'}
+                     {propertyMeta(item.property || item.review?.sourceLeadId) || 'характеристики не внесені'}
                   </Typography>
                   <Typography sx={{ color: theme.textSoft, fontSize: 10.5, fontWeight: 800, lineHeight: 1.14 }} noWrap>
                      рієлтор: <Box component="span" sx={{ color: theme.text }}>{objectRealtor}</Box>
@@ -2473,13 +2473,13 @@ function FinanceEventRowCompact({ item, theme, mode, onExecute, onEdit, onDelete
                   )}
                </Box>
                <Stack spacing={0.14} sx={{ minWidth: 0, justifyContent: 'flex-start', pt: 0 }}>
-                  <Tooltip title={propertyTitle(item.property)}>
+                  <Tooltip title={propertyTitle(item.property || item.review?.sourceLeadId)}>
                      <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 12.5, lineHeight: 1.14 }} noWrap>
-                        {propertyTitle(item.property)}
+                        {propertyTitle(item.property || item.review?.sourceLeadId)}
                      </Typography>
                   </Tooltip>
                   <Typography sx={{ color: theme.textSoft, fontSize: 11, fontWeight: 750, lineHeight: 1.16 }} noWrap>
-                     {propertyMeta(item.property) || 'характеристики не внесені'}
+                     {propertyMeta(item.property || item.review?.sourceLeadId) || 'характеристики не внесені'}
                   </Typography>
                   <Typography sx={{ color: theme.textSoft, fontSize: 10.5, fontWeight: 800, lineHeight: 1.14 }} noWrap>
                      рієлтор: <Box component="span" sx={{ color: theme.text }}>{objectRealtorLabel}</Box>
@@ -2821,13 +2821,13 @@ function ReviewEventRowCompact({ item, theme, mode, canManage = false, onEdit, o
                   )}
                </Box>
                <Stack spacing={0.14} sx={{ minWidth: 0, justifyContent: 'flex-start', pt: 0 }}>
-                  <Tooltip title={propertyTitle(item.property)}>
+                  <Tooltip title={propertyTitle(item.property || item.review?.sourceLeadId)}>
                      <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 12.5, lineHeight: 1.14 }} noWrap>
-                        {propertyTitle(item.property)}
+                        {propertyTitle(item.property || item.review?.sourceLeadId)}
                      </Typography>
                   </Tooltip>
                   <Typography sx={{ color: theme.textSoft, fontSize: 11, fontWeight: 750, lineHeight: 1.16 }} noWrap>
-                     {propertyMeta(item.property) || 'характеристики не внесені'}
+                     {propertyMeta(item.property || item.review?.sourceLeadId) || 'характеристики не внесені'}
                   </Typography>
                   <Typography sx={{ color: theme.textSoft, fontSize: 10.5, fontWeight: 800, lineHeight: 1.14 }} noWrap>
                      рієлтор: <Box component="span" sx={{ color: theme.text }}>{objectRealtor}</Box>
@@ -2934,6 +2934,7 @@ function ReviewEventRowCompact({ item, theme, mode, canManage = false, onEdit, o
                   {review.source === 'properties' && (
                      <Chip size="small" label="джерело: Об’єкти" sx={{ height: 23, color: reviewAccent, bgcolor: 'rgba(14,165,233,0.16)', border: '1px solid rgba(14,165,233,0.38)', fontWeight: 900 }} />
                   )}
+                  {review.source === 'parsing' && <Chip size="small" label="джерело: Парсинг / База" sx={{ height: 23, color: reviewAccent, bgcolor: 'rgba(14,165,233,0.16)' }} />}
                   {review.linkedPropertyStatus && (
                      <Chip size="small" label={review.linkedPropertyStatus} sx={{ height: 23, color: theme.text, bgcolor: 'rgba(255,255,255,0.06)', border: `1px solid ${theme.border}`, fontWeight: 850 }} />
                   )}
@@ -3248,13 +3249,13 @@ function LossEventRowCompact({ item, theme, mode }) {
                   )}
                </Box>
                <Stack spacing={0.14} sx={{ minWidth: 0, justifyContent: 'flex-start', pt: 0 }}>
-                  <Tooltip title={propertyTitle(item.property)}>
+                  <Tooltip title={propertyTitle(item.property || item.review?.sourceLeadId)}>
                      <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 12.5, lineHeight: 1.14 }} noWrap>
-                        {propertyTitle(item.property)}
+                        {propertyTitle(item.property || item.review?.sourceLeadId)}
                      </Typography>
                   </Tooltip>
                   <Typography sx={{ color: theme.textSoft, fontSize: 11, fontWeight: 750, lineHeight: 1.16 }} noWrap>
-                     {propertyMeta(item.property) || 'Характеристики не внесені'}
+                     {propertyMeta(item.property || item.review?.sourceLeadId) || 'Характеристики не внесені'}
                   </Typography>
                </Stack>
             </Stack>
@@ -3396,13 +3397,13 @@ function PreDepositEventRowCompact({ item, theme, mode, canManage = false, onAdd
                   )}
                </Box>
                <Stack spacing={0.14} sx={{ minWidth: 0, justifyContent: 'flex-start', pt: 0 }}>
-                  <Tooltip title={propertyTitle(item.property)}>
+                  <Tooltip title={propertyTitle(item.property || item.review?.sourceLeadId)}>
                      <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 12.5, lineHeight: 1.14 }} noWrap>
-                        {propertyTitle(item.property)}
+                        {propertyTitle(item.property || item.review?.sourceLeadId)}
                      </Typography>
                   </Tooltip>
                   <Typography sx={{ color: theme.textSoft, fontSize: 11, fontWeight: 750, lineHeight: 1.16 }} noWrap>
-                     {propertyMeta(item.property) || 'характеристики не внесені'}
+                     {propertyMeta(item.property || item.review?.sourceLeadId) || 'характеристики не внесені'}
                   </Typography>
                   <Typography sx={{ color: theme.textSoft, fontSize: 10.5, fontWeight: 800, lineHeight: 1.14 }} noWrap>
                      рієлтор: <Box component="span" sx={{ color: theme.text }}>{objectRealtor}</Box>
@@ -3895,8 +3896,8 @@ export default function OperationsPage() {
 
          return [
             financeTypeLabel(item),
-            propertyTitle(item.property),
-            propertyMeta(item.property),
+            propertyTitle(item.property || item.review?.sourceLeadId),
+            propertyMeta(item.property || item.review?.sourceLeadId),
             item.lead?.name,
             item.lead?.phones?.[0],
             employeeName(item.responsibleEmployee),
@@ -3951,8 +3952,8 @@ export default function OperationsPage() {
          return [
             'ПЗС',
             PZS_STATUS_LABELS[pzs.status],
-            propertyTitle(item.property),
-            propertyMeta(item.property),
+            propertyTitle(item.property || item.review?.sourceLeadId),
+            propertyMeta(item.property || item.review?.sourceLeadId),
             item.lead?.name,
             item.lead?.phones?.[0],
             employeeName(item.responsibleEmployee),
@@ -4014,8 +4015,8 @@ export default function OperationsPage() {
          const review = item.review || item.inspection || {};
          return [
             labelOf(EVENT_TYPES, item.type),
-            propertyTitle(item.property),
-            propertyMeta(item.property),
+            propertyTitle(item.property || item.review?.sourceLeadId),
+            propertyMeta(item.property || item.review?.sourceLeadId),
             item.lead?.name,
             item.lead?.phones?.[0],
             employeeName(item.responsibleEmployee),
@@ -5769,7 +5770,7 @@ export default function OperationsPage() {
                         <tr>
                            <td class="date-cell"><b>${reportEscape(parts.date)}</b><span>${reportEscape(parts.time)}</span></td>
                            <td><span class="pill" style="--accent:${accent}">${reportEscape(reportEventType(item))}</span>${product?.code ? `<small>${reportEscape(product.code)} · ${reportEscape(product.label)}</small>` : ''}</td>
-                           <td><b>${reportEscape(propertyTitle(item.property))}</b><small>${reportEscape(propertyMeta(item.property))}</small></td>
+                           <td><b>${reportEscape(propertyTitle(item.property || item.review?.sourceLeadId))}</b><small>${reportEscape(propertyMeta(item.property || item.review?.sourceLeadId))}</small></td>
                            <td><b>${reportEscape(item.lead?.name || 'Без покупця')}</b><small>${reportEscape(item.lead?.phones?.[0] || '')}</small></td>
                            <td>${reportEscape(reportEventResult(item))}</td>
                            <td>${reportEscape(reportEventObjectChange(item))}</td>
@@ -7173,7 +7174,7 @@ export default function OperationsPage() {
                <Button startIcon={<CloseRoundedIcon />} onClick={closeOperationDialog} disabled={saving} sx={{ color: theme.text }}>
                   Закрити
                </Button>
-               <Button startIcon={<CheckCircleRoundedIcon />} onClick={submit} disabled={saving || (!form.property && !form.lead) || (form.type === 'pzs' && !form.pzsCondition.trim()) || (form.type === 'review' && (!form.property || (form.reviewResult === 'not_taken' ? !form.reviewReason.trim() : !form.reviewNote.trim())))} sx={{ borderRadius: 2, px: 2, fontWeight: 950, color: mode === 'light' ? '#fff' : '#101014', background: `linear-gradient(90deg, ${theme.accent}, ${theme.accentLight})` }}>
+               <Button startIcon={<CheckCircleRoundedIcon />} onClick={submit} disabled={saving || (!form.property && !form.lead && !editingItem?.review?.sourceLeadId) || (form.type === 'pzs' && !form.pzsCondition.trim()) || (form.type === 'review' && ((!form.property && !editingItem?.review?.sourceLeadId) || (form.reviewResult === 'not_taken' ? !form.reviewReason.trim() : !form.reviewNote.trim())))} sx={{ borderRadius: 2, px: 2, fontWeight: 950, color: mode === 'light' ? '#fff' : '#101014', background: `linear-gradient(90deg, ${theme.accent}, ${theme.accentLight})` }}>
                   {saving ? 'Зберігаю...' : editingItem ? 'Оновити' : 'Зберегти'}
                </Button>
             </DialogActions>

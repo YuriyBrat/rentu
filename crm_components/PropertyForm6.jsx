@@ -437,6 +437,7 @@ export default function PropertyForm({
    mode = 'create',
    employees = [],
    formMode = 'default',
+   submitLabel = 'Зберегти об’єкт',
 }) {
    // const [fields, setFields] = useState(() => emptyFields('flat', 'продаж'));
    const isRentFormMode = formMode === 'rent';
@@ -920,7 +921,6 @@ export default function PropertyForm({
             images: fields.images || [],
          };
 
-         console.log('CREATE PROPERTY payload:', payload);
 
          const stillTooBig = (fields.images || []).some((img) => img?.file?.size > MAX_BYTES);
          if (stillTooBig) {
@@ -940,8 +940,6 @@ export default function PropertyForm({
             return;
          }
 
-         console.log('FIELDS BEFORE SUBMIT');
-         console.log(fields);
 
 
          await onSubmit?.(payload);
@@ -1206,6 +1204,7 @@ export default function PropertyForm({
                      <TextField
                         select
                         label="Актуальність продажу"
+                        disabled={formMode === 'intake'}
                         value={fields.actualityGroup}
                         onChange={(e) => set('actualityGroup', e.target.value)}
                         fullWidth
@@ -1224,6 +1223,7 @@ export default function PropertyForm({
                      <TextField
                         select
                         label="Пояснення актуальності"
+                        disabled={formMode === 'intake'}
                         value={fields.actualityStatus}
                         onChange={(e) => set('actualityStatus', e.target.value)}
                         fullWidth
@@ -2271,7 +2271,7 @@ export default function PropertyForm({
                         ? 'Обробка фото...'
                         : loading
                            ? 'Збереження...'
-                           : 'Зберегти об’єкт'}
+                           : submitLabel}
                   </Button>
                </Stack>
             </Grid>

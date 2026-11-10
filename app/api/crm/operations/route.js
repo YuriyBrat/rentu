@@ -3,6 +3,8 @@ import Employee from '@/models/Employee';
 import Lead from '@/models/Lead';
 import OperationEvent from '@/models/OperationEvent';
 import Property from '@/models/Property';
+import LeadProperty from '@/models/LeadProperty';
+void LeadProperty;
 import {
    OPERATION_EVENT_FIELDS,
    logActivity,
@@ -179,7 +181,7 @@ function reviewPayload(body) {
    return {
       result: pick(raw?.result, VALID_REVIEW_RESULTS, 'not_taken'),
       objectResult: pick(raw?.objectResult || body?.resultObject, VALID_REVIEW_OBJECT_RESULTS, 'owner_not_ready'),
-      source: pick(raw?.source, ['operations', 'properties'], 'operations'),
+      source: pick(raw?.source, ['operations', 'properties', 'parsing'], 'operations'),
       sourceLabel: String(raw?.sourceLabel || 'Операційка · не взято').trim(),
       reason: String(raw?.reason || body?.resultDescription || '').trim(),
       note: String(raw?.note || '').trim(),
@@ -297,6 +299,7 @@ export const GET = async (req) => {
           .populate('pzs.sourceOperationEvent', 'type occurredAt resultShowing financialProduct showingKind')
           .populate('pzs.resultFinanceEvent', 'financeType occurredAt status financialProduct')
          .populate('property', 'title location_text location rooms square_tot floor floors cost currency images assignee actualityStatus actualityGroup')
+         .populate('review.sourceLeadId', 'title location_text location rooms square_tot floor floors cost currency')
          .populate('lead', 'name phones stage status requestSummary budgetMax assignee actualityStatus')
          .sort({ occurredAt: -1, createdAt: -1 })
          .skip(skip)
@@ -369,6 +372,7 @@ export const POST = async (request) => {
           .populate('pzs.sourceOperationEvent', 'type occurredAt resultShowing financialProduct showingKind')
           .populate('pzs.resultFinanceEvent', 'financeType occurredAt status financialProduct')
          .populate('property', 'title location_text location rooms square_tot floor floors cost currency images assignee actualityStatus actualityGroup')
+         .populate('review.sourceLeadId', 'title location_text location rooms square_tot floor floors cost currency')
          .populate('lead', 'name phones stage status requestSummary budgetMax assignee actualityStatus')
          .lean();
 

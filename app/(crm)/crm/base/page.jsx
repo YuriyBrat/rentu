@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Chip, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import KeyboardArrowUpRoundedIcon from '@mui/icons-material/KeyboardArrowUpRounded';
@@ -9,11 +9,15 @@ import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
 import PestControlRoundedIcon from '@mui/icons-material/PestControlRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 
 import { useCRMTheme } from '@/app/(crm)/crm/context/CRMThemeContext';
 import ImageLightbox from '@/crm_components/ImageLightbox';
-
-const BASE_STAGES = 'base,inspection';
+import ParsingObjectDialog from '@/crm_components/ParsingObjectDialog';
+import { useSession } from 'next-auth/react';
+import { parsingDisplayStage, parsingPropertyData } from '@/utils/crm/parsingIdentity.mjs';
+import PropertyIdentityPreview from '@/crm_components/PropertyIdentityPreview';
+import ObjectCommunicationHistory from '@/crm_components/communications/ObjectCommunicationHistory';
 
 const getFieldSx = (theme, mode) => ({
    '& .MuiOutlinedInput-root': {
@@ -121,7 +125,10 @@ function getContactMeta(item) {
 function getStageMeta(stage) {
    if (!stage) return { label: "Об'єкт", color: '#14b8a6' };
    if (stage === 'base') return { label: 'База', color: '#22c55e' };
-   if (stage === 'inspection') return { label: 'Огляд', color: '#f59e0b' };
+   if (stage === 'inspection') return { label: 'Чекає огляд', color: '#f59e0b' };
+   if (stage === 'inspection_reserved') return { label: 'Їде на огляд', color: '#22d3ee' };
+   if (stage === 'inactive') return { label: 'Неактуальний', color: '#ef4444' };
+   if (stage === 'paused') return { label: 'Зупинений', color: '#f59e0b' };
    if (stage === 'rs') return { label: 'РС', color: '#14b8a6' };
    if (stage === 'ds') return { label: 'ДС', color: '#8b5cf6' };
    if (stage === 'zs') return { label: 'ЗС', color: '#0ea5e9' };
@@ -134,13 +141,14 @@ function getRoomFloorText(item) {
    return floor ? `${rooms} · ${floor}` : rooms;
 }
 
-function BaseRowCard({ item, onRefresh }) {
+function BaseRowCard({ item, onReview, onRemove }) {
    const { theme, mode } = useCRMTheme();
    const [expanded, setExpanded] = useState(false);
    const [lightboxOpen, setLightboxOpen] = useState(false);
    const [lightboxIndex, setLightboxIndex] = useState(0);
+   const [preview, setPreview] = useState(false);
    const images = useMemo(() => normalizeImages(item?.images), [item?.images]);
-   const stage = getStageMeta(item?.crmStage);
+   const stage = item?.crmStage === 'inspection' && item.inspectedAt ? { label: 'Оглянутий · Вільний', color: '#a78bfa' } : getStageMeta(item?.crmStage);
    const contact = getContactMeta(item);
    const assigneeName = getEmployeeName(item?.assignee);
    const assigneeInitials = getEmployeeInitials(item?.assignee);
@@ -158,6 +166,7 @@ function BaseRowCard({ item, onRefresh }) {
 
    return (
       <Box
+         data-base-id={item._id}
          sx={{
             minHeight: 66,
             px: 1.05,
@@ -194,9 +203,7 @@ function BaseRowCard({ item, onRefresh }) {
                   label={stage.label}
                   size="small"
                   onClick={() => {
-                     if (item?.crmStage === 'base') {
-                        // Later this can open the full status dialog with inspection details.
-                     }
+                     if (onReview && item.sourceLeadId) onReview(item.sourceLeadId);
                   }}
                   sx={{
                      height: 23,
@@ -301,17 +308,15 @@ function BaseRowCard({ item, onRefresh }) {
             </Typography>
 
             <Tooltip title={expanded ? 'Згорнути' : 'Розгорнути'}>
-               <IconButton onClick={() => setExpanded((value) => !value)} sx={iconButtonSx}>
+               <IconButton aria-label={expanded ? 'Згорнути оголошення' : 'Розгорнути оголошення'} onClick={() => setExpanded((value) => !value)} sx={iconButtonSx}>
                   {expanded ? <KeyboardArrowUpRoundedIcon fontSize="small" /> : <KeyboardArrowDownRoundedIcon fontSize="small" />}
                </IconButton>
             </Tooltip>
 
-            <Tooltip title="Відкрити об'єкт">
+            <Tooltip title="Переглянути оголошення та комунікації">
                <IconButton
-                  component="a"
-                  href={`/crm/objects3?property=${item._id}`}
-                  target="_blank"
-                  rel="noreferrer"
+                  aria-label="Переглянути оголошення та комунікації"
+                  onClick={() => setPreview(true)}
                   sx={{
                      ...iconButtonSx,
                      color: '#0b0b12',
@@ -459,6 +464,8 @@ function BaseRowCard({ item, onRefresh }) {
                            {item?.description || 'Опису немає'}
                         </Typography>
                      </Stack>
+                     {onRemove && <Button color="error" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => onRemove(item)} sx={{ alignSelf: 'flex-start', borderRadius: 2 }}>Прибрати з Бази</Button>}
+                     {!preview && <ObjectCommunicationHistory key={String(item._id)} leadId={item._id} />}
                   </Stack>
                </Box>
             </Box>
@@ -471,11 +478,16 @@ function BaseRowCard({ item, onRefresh }) {
             onClose={() => setLightboxOpen(false)}
             onChangeIndex={setLightboxIndex}
          />
+         {preview && <PropertyIdentityPreview item={item} isLead showCommunications onClose={() => setPreview(false)} />}
       </Box>
    );
 }
 
 export default function BasePage() {
+   const { data: session } = useSession();
+   const [reviewLead, setReviewLead] = useState(null);
+   const [removeItem, setRemoveItem] = useState(null), [removing, setRemoving] = useState(false), [removeError, setRemoveError] = useState('');
+   const canRemove = !!session?.user?.isFallbackAdmin || ['owner', 'admin'].includes(session?.user?.role);
    const { theme, mode } = useCRMTheme();
    const fieldSx = getFieldSx(theme, mode);
    const [q, setQ] = useState('');
@@ -483,58 +495,50 @@ export default function BasePage() {
    const [loading, setLoading] = useState(false);
    const [error, setError] = useState('');
 
-   const load = async (query = q) => {
+   const [page, setPage] = useState(1), [total, setTotal] = useState(0);
+   const requestVersion = useRef(0);
+   const removeFromBase = async () => {
+      if (!removeItem || removing || !canRemove) return;
+      setRemoving(true); setRemoveError('');
+      try {
+         const response = await fetch(`/api/crm/parsing/${removeItem._id}/object`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'remove-base' }),
+         });
+         const result = await response.json();
+         if (!response.ok) throw new Error(result.error || 'Не вдалося прибрати запис із Бази.');
+         setRemoveItem(null);
+         await load();
+      } catch (failure) { setRemoveError(failure.message); }
+      finally { setRemoving(false); }
+   };
+   const load = async (query = q, nextPage = 1) => {
+      const version = ++requestVersion.current;
       setLoading(true);
       setError('');
 
       try {
-         const buildParams = (crmStage) => {
-            const params = new URLSearchParams();
-            params.set('mode', 'sale');
-            params.set('crmStage', crmStage);
-            params.set('pageSize', '100');
-            if (query.trim()) params.set('q', query.trim());
-            return params;
-         };
-
-         const baseParams = buildParams(BASE_STAGES);
-         const workParams = buildParams('work');
-
-         const [baseRes, workRes] = await Promise.all([
-            fetch(`/api/crm/properties?${baseParams.toString()}`, { cache: 'no-store' }),
-            fetch(`/api/crm/properties?${workParams.toString()}`, { cache: 'no-store' }),
-         ]);
-
-         const [baseText, workText] = await Promise.all([baseRes.text(), workRes.text()]);
-         const baseData = baseText ? JSON.parse(baseText) : {};
-         const workData = workText ? JSON.parse(workText) : {};
-
-         if (!baseRes.ok) throw new Error(baseData?.error || baseText || 'Не вдалося завантажити базу');
-         if (!workRes.ok) throw new Error(workData?.error || workText || 'Не вдалося завантажити обʼєкти');
-
-         const merged = new Map();
-         [...(baseData.items || []), ...(workData.items || [])].forEach((item) => {
-            if (item?._id) merged.set(String(item._id), item);
+         const params = new URLSearchParams({ catalog: 'base', stage: 'all', pageSize: '40', page: String(nextPage) });
+         if (query.trim()) params.set('q', query.trim());
+         const response = await fetch('/api/crm/parsing?' + params, { cache: 'no-store' });
+         const data = await response.json();
+         if (!response.ok) throw new Error(data.error || 'Не вдалося завантажити Базу');
+         if (version !== requestVersion.current) return;
+         const rows = (data.items || []).map(lead => {
+            const displayStage = parsingDisplayStage(lead);
+            return { ...lead, sourceLeadId: lead._id, owners: lead.owners || parsingPropertyData(lead).owners, assignee: null,
+               crmStage: displayStage === 'inspected' || displayStage === 'inspection_ready' ? 'inspection' : displayStage,
+               inspectedAt: displayStage === 'inspected' ? lead.inspectedAt || lead.inspectionReview?.occurredAt || lead.propertyId?.inspectedAt : null };
          });
-
-         setItems(
-            Array.from(merged.values()).sort((a, b) => {
-               const left = new Date(a.updatedAt || a.createdAt || 0).getTime();
-               const right = new Date(b.updatedAt || b.createdAt || 0).getTime();
-               return right - left;
-            })
-         );
+         setItems(previous => nextPage === 1 ? rows : [...previous, ...rows]);
+         setPage(nextPage); setTotal(data.total || 0);
       } catch (e) {
          console.error(e);
          setError(e?.message || 'Не вдалося завантажити базу');
       } finally {
-         setLoading(false);
+         if (version === requestVersion.current) setLoading(false);
       }
    };
 
-   useEffect(() => {
-      load();
-   }, []);
 
    useEffect(() => {
       const t = setTimeout(() => load(q), 350);
@@ -543,7 +547,7 @@ export default function BasePage() {
 
    const stats = useMemo(() => {
       return items.reduce((acc, item) => {
-         const key = item.crmStage === 'base' ? 'base' : item.crmStage === 'inspection' ? 'inspection' : 'object';
+         const key = item.crmStage === 'base' ? 'base' : ['inspection', 'inspection_reserved'].includes(item.crmStage) ? 'inspection' : 'other';
          acc[key] = (acc[key] || 0) + 1;
          return acc;
       }, {});
@@ -573,7 +577,7 @@ export default function BasePage() {
          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
             <Chip size="small" label={`База: ${stats.base || 0}`} sx={{ color: '#22c55e', bgcolor: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.35)', fontWeight: 900 }} />
             <Chip size="small" label={`Огляд: ${stats.inspection || 0}`} sx={{ color: '#f59e0b', bgcolor: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', fontWeight: 900 }} />
-            <Chip size="small" label={`Об'єкт: ${stats.object || 0}`} sx={{ color: '#14b8a6', bgcolor: 'rgba(20,184,166,0.12)', border: '1px solid rgba(20,184,166,0.35)', fontWeight: 900 }} />
+            <Chip size="small" label={`Показано: ${items.length} із ${total}`} sx={{ color: theme.textSoft }} />
          </Stack>
 
          {!!error && <Typography sx={{ color: '#ef4444', mb: 1.5 }}>{error}</Typography>}
@@ -581,9 +585,23 @@ export default function BasePage() {
 
          <Stack spacing={0.85}>
             {items.map((item) => (
-               <BaseRowCard key={item._id} item={item} onRefresh={() => load()} />
+               <BaseRowCard key={item._id} item={item} onRemove={canRemove ? item => { setRemoveError(''); setRemoveItem(item); } : undefined} onReview={['owner', 'admin', 'manager', 'realtor'].includes(session?.user?.role) ? setReviewLead : undefined} />
             ))}
          </Stack>
+         {items.length < total && <Button disabled={loading} onClick={() => load(q, page + 1)} sx={{ mt: 2 }}>Показати ще</Button>}
+         {reviewLead && <ParsingObjectDialog key={String(reviewLead)} leadId={String(reviewLead)} onClose={() => setReviewLead(null)} onSaved={() => load()} />}
+         <Dialog open={!!removeItem && canRemove} onClose={() => { if (!removing) setRemoveItem(null); }} fullWidth maxWidth="xs" PaperProps={{ sx: { bgcolor: theme.bgPanel, color: theme.text, border: `1px solid ${theme.border}`, borderRadius: 3 } }}>
+            <DialogTitle>Прибрати з Бази?</DialogTitle>
+            <DialogContent>
+               <Typography fontWeight={700} sx={{ mb: 1 }}>{removeItem?.title || 'Без назви'}</Typography>
+               <Typography variant="body2" sx={{ color: theme.textSoft }}>Запис залишиться в парсингу. Фото, комунікації та прив’язки збережуться. Щоб повернути його сюди, повторно познач «БАЗА» у парсингу.</Typography>
+               {removeError && <Alert severity="error" sx={{ mt: 1.5 }}>{removeError}</Alert>}
+            </DialogContent>
+            <DialogActions sx={{ p: 2 }}>
+               <Button disabled={removing} onClick={() => setRemoveItem(null)}>Скасувати</Button>
+               <Button color="error" variant="contained" disabled={removing} onClick={removeFromBase}>{removing ? 'Прибираємо…' : 'Прибрати з Бази'}</Button>
+            </DialogActions>
+         </Dialog>
       </Box>
    );
 }

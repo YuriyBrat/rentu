@@ -3,6 +3,8 @@ import Employee from '@/models/Employee';
 import Lead from '@/models/Lead';
 import OperationEvent from '@/models/OperationEvent';
 import Property from '@/models/Property';
+import LeadProperty from '@/models/LeadProperty';
+void LeadProperty;
 import {
    OPERATION_EVENT_FIELDS,
    buildActivityDiff,
@@ -140,7 +142,7 @@ function reviewPayload(body) {
    return {
       result: pick(raw?.result, VALID_REVIEW_RESULTS, 'not_taken'),
       objectResult: pick(raw?.objectResult || body?.resultObject, VALID_REVIEW_OBJECT_RESULTS, 'owner_not_ready'),
-      source: pick(raw?.source, ['operations', 'properties'], 'operations'),
+      source: pick(raw?.source, ['operations', 'properties', 'parsing'], 'operations'),
       sourceLabel: String(raw?.sourceLabel || 'Операційка · не взято').trim(),
       reason: String(raw?.reason || body?.resultDescription || '').trim(),
       note: String(raw?.note || '').trim(),
@@ -178,7 +180,8 @@ function populateEvent(query) {
        .populate('pzs.sourceOperationEvent', 'type occurredAt resultShowing financialProduct showingKind')
        .populate('pzs.resultFinanceEvent', 'financeType occurredAt status financialProduct')
       .populate('property', 'title location_text location rooms square_tot floor floors cost currency images assignee actualityStatus actualityGroup')
-      .populate('lead', 'name phones stage status requestSummary budgetMax assignee actualityStatus');
+      .populate('review.sourceLeadId', 'title location_text location rooms square_tot floor floors cost currency')
+         .populate('lead', 'name phones stage status requestSummary budgetMax assignee actualityStatus');
 }
 
 function operationTitle(item) {
@@ -201,14 +204,11 @@ export const PATCH = async (request, { params }) => {
       const propertyId = objectIdOrNull(body?.property);
       const leadId = objectIdOrNull(body?.lead);
 
-      if (!propertyId && !leadId) {
-         return Response.json({ error: 'property or lead required' }, { status: 400 });
-      }
-
       const existing = await OperationEvent.findById(id);
       if (!existing) {
          return Response.json({ error: 'not found' }, { status: 404 });
       }
+      if (!propertyId && !leadId && !existing.review?.sourceLeadId) return Response.json({ error: 'property or lead required' }, { status: 400 });
 
       if (!(await canManageOperationEvent(sessionUser, existing))) {
          const deniedPopulated = await populateEvent(OperationEvent.findById(id)).lean();
@@ -288,7 +288,10 @@ export const PATCH = async (request, { params }) => {
       }
 
       if (operationType === 'review') {
-         update.review = reviewPayload(body);
+         update.review = {
+            ...reviewPayload(body),
+            ...(existing.review?.submissionId ? { submissionId: existing.review.submissionId, sourceLeadId: existing.review.sourceLeadId, source: existing.review.source } : {}),
+         };
       }
 
       const updated = await OperationEvent.findByIdAndUpdate(id, update, {

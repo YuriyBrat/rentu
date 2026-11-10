@@ -1,6 +1,10 @@
 const entries = new Map();
 const MAX_ENTRIES = 2000;
 
+export function invalidateCRMQueries(prefix) {
+   for (const key of entries.keys()) if (key.startsWith(prefix)) entries.delete(key);
+}
+
 // Coalesce simultaneous reads; failed requests are never cached.
 export function cachedCRMQuery(key, ttl, read) {
    const now = Date.now();

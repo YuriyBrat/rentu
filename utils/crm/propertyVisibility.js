@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { getEmployeeScopeIds } from '@/utils/crm/accessControl';
+import { ownsParsingIntake } from './parsingIdentity.mjs';
 
 const CONTACT_EMPLOYEE_SCOPE = Symbol('propertyOwnerContactScope');
 
@@ -26,6 +27,7 @@ function contactEmployeeScope(sessionUser) {
 export function canViewPropertyOwnerContacts(sessionUser, property) {
    if (!sessionUser || !property) return false;
    if (!restrictPropertyOwnerContacts(sessionUser)) return true;
+   if (ownsParsingIntake(sessionUser, property)) return true;
 
    const scope = contactEmployeeScope(sessionUser);
    const assigneeId = idOf(property.assignee);

@@ -128,10 +128,11 @@ export function CallCenterOverview({ workspace, queue, onQueueChange, onOpenReco
       ['Чекає огляд', data?.stats?.inspectionReady, '#f59e0b', 'Унікальні об’єкти, для яких ви позначили «Готовий до огляду» за обраний період.'],
    ];
    const queues = [
+      ['all', 'Усі оголошення', null],
       ['new', 'Нові', data?.queue?.new], ['mine', 'В обробці у мене', data?.queue?.mine],
       ['overdue', 'Час передзвонити', data?.queue?.overdue], ['callbacks', 'Мої передзвони', data?.queue?.callbacks],
       ['retry', 'Не додзвонилися', data?.queue?.retry],
-      ['requests', 'Запити рієлторів', data?.queue?.requests], ['all', 'Усі оголошення', null],
+      ['requests', 'Запити рієлторів', data?.queue?.requests],
    ];
    return (
       <Stack spacing={1.5} sx={{ mb: 2 }}>
@@ -202,6 +203,12 @@ export function CallWorkflowBar({ item, workspace, expanded, now, onResult }) {
    const mine = active && item.callQueue.ownerKey === actor.key;
    const requests = getOpenCallRequests(item);
    const priority = getCallPriority(item);
+   // Communication history includes manual calls by every manager. The queue's
+   // lastOutcome can still describe an older call made through the operator form.
+   const lastOutcome = Object.hasOwn(item, 'lastCallOutcome') ? item.lastCallOutcome : item.callQueue?.lastOutcome;
+   const lastCallName = item.lastCallEmployeeName || 'Менеджера не вказано';
+   const lastCallAt = item.lastCallAt || item.callQueue?.lastHandledAt;
+   const lastCallDetails = ['Останній дзвінок', lastCallName, CALL_OUTCOMES[lastOutcome], dateLabel(lastCallAt)].filter(Boolean).join(' · ');
    const canRequest = ['owner', 'admin', 'manager', 'realtor'].includes(actor.role);
    const action = async name => {
       setError('');
@@ -215,7 +222,12 @@ export function CallWorkflowBar({ item, workspace, expanded, now, onResult }) {
             </Tooltip>}
             {active && <Chip size="small" label={`В обробці: ${item.callQueue.ownerName}${mine ? ' · я' : ''}`} sx={{ height: 24, fontSize: 11, color: '#22d3ee', bgcolor: 'rgba(34,211,238,0.12)' }} />}
             {item.callQueue?.nextContactAt && <Typography sx={{ fontSize: 11, color: new Date(item.callQueue.nextContactAt).getTime() < now ? '#fb7185' : theme.textSoft }}>Передзвін: {dateLabel(item.callQueue.nextContactAt)}</Typography>}
-            {item.callQueue?.lastOutcome && <Typography sx={{ fontSize: 10.5, color: theme.textSoft }}>{CALL_OUTCOMES[item.callQueue.lastOutcome]}</Typography>}
+            {(lastOutcome || lastCallAt) && <Tooltip title={lastCallDetails}>
+               <Stack component="span" direction="row" spacing={0.6} alignItems="center" tabIndex={0} aria-label={lastCallDetails} sx={{ minWidth: 0, maxWidth: { xs: '100%', sm: 320 }, color: theme.textSoft }}>
+                  <PhoneInTalkRoundedIcon sx={{ fontSize: 15, flexShrink: 0, color: ['reached', 'callback'].includes(lastOutcome) ? '#34d399' : ['no_answer', 'busy', 'wrong_number'].includes(lastOutcome) ? '#f59e0b' : theme.textSoft }} />
+                  <Typography component="span" noWrap sx={{ fontSize: 11 }}>{lastCallName}</Typography>
+               </Stack>
+            </Tooltip>}
             <Stack direction="row" spacing={0.6} sx={{ ml: 'auto' }}>
                {canRequest && <Button size="small" startIcon={<StarRoundedIcon />} onClick={() => workspace.setDialog({ type: 'priority', item })} sx={{ textTransform: 'none', fontSize: 11, color: priority?.color || theme.textSoft }}>Запит</Button>}
                {!active && <Button size="small" disabled={workspace.busyId === item._id} onClick={() => action('claim')} startIcon={<HeadsetMicRoundedIcon />} sx={{ color: '#60a5fa', fontSize: 11, textTransform: 'none' }}>В обробку</Button>}

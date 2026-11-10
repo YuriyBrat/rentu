@@ -1,5 +1,6 @@
 import connectDB from '@/config/database';
 import LeadProperty from '@/models/LeadProperty';
+import { ownsParsingIntake, hasActiveIntake, identityId } from '@/utils/crm/parsingIdentity.mjs';
 import Property from '@/models/Property';
 import OperationEvent from '@/models/OperationEvent';
 import {
@@ -202,6 +203,7 @@ export const PATCH = async (request, { params }) => {
       const sessionUser = await withPropertyOwnerContactScope(await getSessionUser().catch(() => null));
       const existing = await Property.findById(params.id);
       if (!existing) return new Response('Property Not Found', { status: 404 });
+      if (existing.mergedIntoProperty) return Response.json({ error: 'Цю початкову картку вже приєднано до іншого об’єкта. Відкрий основну картку.', propertyId: String(existing.mergedIntoProperty) }, { status: 409 });
 
       if (!(await canManageProperty(sessionUser, existing))) {
          await logActivity({
@@ -224,6 +226,14 @@ export const PATCH = async (request, { params }) => {
       }
 
       const formData = await request.formData();
+      if (hasActiveIntake(existing)) {
+         if ((!sessionUser.isFallbackAdmin && !['owner', 'admin'].includes(sessionUser.role)) && !ownsParsingIntake(sessionUser, existing)) return Response.json({ error: 'Картку зараз заповнює інший рієлтор.' }, { status: 409 });
+         if ((formData.has('crmStage') && formData.get('crmStage') !== existing.crmStage)
+            || (formData.has('assignee') && formData.get('assignee'))
+            || (formData.has('actualityGroup') && formData.get('actualityGroup') !== 'active')) {
+            return Response.json({ error: 'Заверши взяття в роботу через форму огляду.' }, { status: 409 });
+         }
+      }
       const wasInactive = existing.actualityGroup === 'inactive';
       if (formData.has('owners') && !canViewPropertyOwnerContacts(sessionUser, existing)) {
          return Response.json({ error: 'Немає доступу до контактів власника цього об’єкта' }, { status: 403 });
@@ -310,7 +320,9 @@ export const PATCH = async (request, { params }) => {
             ? new Date(sourceLead.inspectionReservation.expiresAt)
             : null;
 
-         if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt > new Date()) {
+         const canFinishReservation = sessionUser?.isFallbackAdmin || ['owner', 'admin'].includes(sessionUser?.role)
+            || (!!sessionUser?.employeeId && identityId(sourceLead?.inspectionReservation?.reservedByEmployee) === identityId(sessionUser.employeeId));
+         if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt > new Date() && !canFinishReservation) {
             return Response.json({
                error: 'inspection reservation active',
                expiresAt,
@@ -797,6 +809,7 @@ export const DELETE = async (_request, { params }) => {
       }
 
       // 1. видаляємо всі фото з cloudinary
+      if (property.mergedIntoProperty || property.sourceLeadId || await LeadProperty.exists({ propertyId: property._id })) return Response.json({ error: 'Об’єкт пов’язаний з еталоном парсингу. Зміни його актуальність замість видалення, щоб зберегти історію та зв’язки.' }, { status: 409 });
       if (Array.isArray(property.images) && property.images.length) {
          for (const img of property.images) {
             if (img?.public_id) {

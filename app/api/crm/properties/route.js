@@ -309,7 +309,7 @@ export const GET = async (req) => {
       const type_estate = sp.get('type_estate');
       const isPublic = sp.get('isPublic');
 
-      const filter = {};
+      const filter = { mergedIntoProperty: null };
 
       if (assignee) {
          const assigneeIds = assignee

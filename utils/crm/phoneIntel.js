@@ -186,7 +186,7 @@ async function getPhoneRevision() {
    });
 }
 
-function legacyPhonePattern(key) {
+export function legacyPhonePattern(key) {
    const tail = key.slice(1);
    const variants = [key, tail, `38${key}`, `38${tail}`, `8${key}`];
    return new RegExp(`^\\D*(?:${variants.map(value => value.split('').join('\\D*')).join('|')})\\D*$`);

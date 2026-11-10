@@ -1649,7 +1649,7 @@ function OperationCounters({ summary = {}, theme, mode }) {
 
 
 
-export default function ObjectWorkRowCard({ item, onEdit, onDelete, onRefresh, showAdvertisingRows = true, canManage = false, employees = [] }) {
+export default function ObjectWorkRowCard({ item, onEdit, onDelete, onRefresh, onLinkParsing, showAdvertisingRows = true, canManage = false, employees = [] }) {
    const [open, setOpen] = useState(false);
 
    const [adTitle, setAdTitle] = useState('');
@@ -3115,6 +3115,7 @@ ${url}`;
                            </IconButton>
                         </Tooltip>
                      )}
+                     {canManage && onLinkParsing && <Tooltip title="Прив’язка до парсингу"><IconButton aria-label="Прив’язка до парсингу" onClick={() => onLinkParsing(item)} sx={actionIconSx}><LinkRoundedIcon /></IconButton></Tooltip>}
 
                      <Tooltip title={open ? 'Згорнути' : 'Детальніше'}>
                         <IconButton onClick={() => setOpen((p) => !p)} sx={actionIconSx}>

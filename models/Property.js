@@ -509,6 +509,12 @@ const PropertySchema = new Schema(
     advantages: [{ type: String }],
 
     sourceLeadId: { type: Schema.Types.ObjectId, ref: "LeadProperty", index: true },
+    mergedIntoProperty: { type: Schema.Types.ObjectId, ref: 'Property', default: null, index: true },
+    parsingIntake: {
+      employee: { type: Schema.Types.ObjectId, ref: 'Employee', default: null },
+      submissionId: String,
+      expiresAt: Date,
+    },
 
     crmStage: {
       type: String,

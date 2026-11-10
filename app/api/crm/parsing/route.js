@@ -5,13 +5,17 @@ import Employee from '@/models/Employee';
 import LeadProperty from '@/models/LeadProperty';
 import Property from '@/models/Property';
 import { logActivity, pickActivitySnapshot } from '@/utils/crm/activityLog';
-import { attachPhoneIntel, buildPhoneIntelMap, getPhoneContactIds, normalizePhone } from '@/utils/crm/phoneIntel';
+import { attachPhoneIntel, buildPhoneIntelMap, getPhoneContactIds, normalizePhone, legacyPhonePattern } from '@/utils/crm/phoneIntel';
 import { getSessionUser } from '@/utils/getSessionUser';
 import { randomUUID } from 'crypto';
 import { getCallActor, getNewCallQueueFilter } from '@/utils/crm/callCenter';
 import { getPhoneValidation } from '@/utils/crm/phone';
-import { getParsingStats } from '@/utils/crm/parsingStats';
+import { getParsingStats, parsingPropertyLookup } from '@/utils/crm/parsingStats';
 import { Types } from 'mongoose';
+import { parsingStageExpression } from '@/utils/crm/parsingIdentity.mjs';
+import { parsingCandidateForUser } from '@/utils/crm/parsingObjects';
+import { withPropertyOwnerContactScope } from '@/utils/crm/propertyVisibility';
+import { communicationCallOutcomeExpression, retryCallQueueStages } from '@/utils/crm/communicationOutcome.mjs';
 
 function parseNumber(value) {
    if (value === undefined || value === null || value === '') return undefined;
@@ -348,9 +352,10 @@ async function attachLastCommunications(items) {
    const ids = items.map((item) => item?._id).filter(Boolean);
    if (!ids.length) return items;
 
+   const outcome = communicationCallOutcomeExpression();
    const missedCall = { $and: [
       { $eq: ['$type', 'call'] },
-      { $in: ['$meta.callCenter.outcome', ['no_answer', 'busy']] },
+      { $in: [outcome, ['no_answer', 'busy']] },
    ] };
    const rows = await Communication.aggregate([
       {
@@ -366,28 +371,37 @@ async function attachLastCommunications(items) {
             lastCommunicationAt: { $first: '$happenedAt' },
             lastCommunicationType: { $first: '$type' },
             lastCommunicationTone: { $first: '$tone' },
+            calls: { $push: { $cond: [{ $eq: ['$type', 'call'] }, { outcome, happenedAt: '$happenedAt', employeeId: { $ifNull: ['$responsibleEmployee', '$createdByEmployee'] }, employeeName: '$meta.callCenter.actorName' }, null] } },
             communicationCount: { $sum: 1 },
             missedCallCount: { $sum: { $cond: [missedCall, 1, 0] } },
             missedCallTimes: { $push: { $cond: [missedCall, '$happenedAt', null] } },
             hasSuccessfulCall: { $max: { $cond: [{ $and: [
                { $eq: ['$type', 'call'] },
-               { $in: ['$meta.callCenter.outcome', ['reached', 'callback']] },
+               { $in: [outcome, ['reached', 'callback']] },
             ] }, 1, 0] } },
          },
       },
    ]);
 
    const map = new Map(rows.map((row) => [String(row._id), row]));
+   const latestCalls = new Map(rows.map(row => [String(row._id), (row.calls || []).find(Boolean)]));
+   const employeeIds = [...new Set([...latestCalls.values()].map(call => call?.employeeId ? String(call.employeeId) : '').filter(id => Types.ObjectId.isValid(id)))];
+   const employees = employeeIds.length ? await Employee.find({ _id: { $in: employeeIds } }).select('name fullName surname').lean() : [];
+   const names = new Map(employees.map(employee => [String(employee._id), employee.fullName || [employee.name, employee.surname].filter(Boolean).join(' ')]));
 
    return items.map((item) => {
       const row = map.get(String(item._id));
       if (!row) return { ...item, communicationCount: 0, missedCallCount: 0, missedCallTimes: [], hasSuccessfulCall: false };
+      const lastCall = latestCalls.get(String(item._id));
 
       return {
          ...item,
          lastCommunicationAt: row.lastCommunicationAt,
          lastCommunicationType: row.lastCommunicationType,
          lastCommunicationTone: row.lastCommunicationTone,
+         lastCallOutcome: lastCall ? lastCall.outcome || '' : item.callQueue?.lastOutcome || '',
+         lastCallAt: lastCall?.happenedAt || item.callQueue?.lastHandledAt || null,
+         lastCallEmployeeName: names.get(String(lastCall?.employeeId || '')) || lastCall?.employeeName || '',
          communicationCount: row.communicationCount,
          missedCallCount: row.missedCallCount || 0,
          missedCallTimes: (row.missedCallTimes || []).filter(Boolean),
@@ -434,6 +448,7 @@ export const GET = async (req) => {
 
       const sp = req.nextUrl.searchParams;
       const q = (sp.get('q') || '').trim();
+      const phoneFilter = (sp.get('phone') || '').trim();
       const stage = (sp.get('stage') || '').trim();
       const source = (sp.get('source') || '').trim();
       const communicationFilter = (sp.get('communicationFilter') || 'all').trim();
@@ -453,92 +468,20 @@ export const GET = async (req) => {
       if (callQueue && !queueActor?.key) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
       const queueNow = new Date();
       if (callQueue === 'new') addAndFilter(filter, getNewCallQueueFilter());
-      if (callQueue === 'retry') addAndFilter(filter, { 'callQueue.lastOutcome': { $in: ['no_answer', 'busy'] }, 'callQueue.nextContactAt': null });
+      if (callQueue === 'retry') addAndFilter(filter, { 'callQueue.nextContactAt': null });
       if (callQueue === 'mine') addAndFilter(filter, { 'callQueue.ownerKey': queueActor.key, 'callQueue.expiresAt': { $gt: queueNow } });
       if (callQueue === 'callbacks') addAndFilter(filter, { 'callQueue.callbackOwnerKey': queueActor.key, 'callQueue.nextContactAt': { $ne: null } });
       if (callQueue === 'overdue') addAndFilter(filter, { 'callQueue.callbackOwnerKey': queueActor.key, 'callQueue.nextContactAt': { $lte: queueNow, $ne: null } });
       if (callQueue === 'requests') addAndFilter(filter, { callRequests: { $elemMatch: { resolvedAt: null } } });
       if (callQueue === 'myRequests') addAndFilter(filter, { callRequests: { $elemMatch: { requestedByKey: queueActor.key } } });
       const now = new Date();
-      const stageFilter = {};
-
-      if (stage && stage !== 'all') {
-         if (['inactive', 'paused'].includes(stage)) {
-            const propertyIds = await Property.distinct('_id', { actualityGroup: stage });
-            addAndFilter(stageFilter, { stage: 'moved', propertyId: { $in: propertyIds } });
-         } else if (stage === 'inspection_reserved') {
-            addAndFilter(stageFilter, { 'inspectionReservation.expiresAt': { $gt: now } });
-         } else if (stage === 'base') {
-            const basePropertyIds = await Property.distinct('_id', { crmStage: 'base' });
-            addAndFilter(stageFilter, {
-               $or: [
-                  {
-                     stage: 'qualified',
-                     'callCenter.inspectionLoyalty': { $ne: 'yes' },
-                  },
-                  {
-                     stage: 'moved',
-                     propertyId: { $in: basePropertyIds },
-                     'callCenter.inspectionLoyalty': { $ne: 'yes' },
-                  },
-                  {
-                     stage: 'moved',
-                     propertyId: null,
-                     'callCenter.inspectionLoyalty': { $ne: 'yes' },
-                  },
-               ],
-            });
-         } else if (stage === 'inspection_ready') {
-            const [basePropertyIds, inspectionPropertyIds] = await Promise.all([
-               Property.distinct('_id', { crmStage: 'base' }),
-               Property.distinct('_id', { crmStage: 'inspection' }),
-            ]);
-
-            addAndFilter(stageFilter, {
-               $or: [
-                  {
-                     stage: 'qualified',
-                     'callCenter.inspectionLoyalty': 'yes',
-                  },
-                  {
-                     stage: 'moved',
-                     propertyId: { $in: inspectionPropertyIds },
-                  },
-                  {
-                     stage: 'moved',
-                     propertyId: { $in: basePropertyIds },
-                     'callCenter.inspectionLoyalty': 'yes',
-                  },
-               ],
-            });
-         } else if (stage === 'objects') {
-            const objectPropertyIds = await Property.distinct('_id', {
-               $or: [
-                  { crmStage: { $in: ['rs', 'ds', 'zs'] } },
-                  { crmStage: { $exists: false } },
-                  { crmStage: '' },
-               ],
-            });
-            addAndFilter(stageFilter, { stage: 'moved', propertyId: { $in: objectPropertyIds } });
-         } else if (stage === 'raw') {
-            stageFilter.stage = { $in: ['raw', 'processing', 'called'] };
-         } else {
-            stageFilter.stage = stage;
-         }
-
-         if (['base', 'inspection_ready', 'inspection_reserved', 'objects'].includes(stage)) {
-            const unavailableIds = await Property.distinct('_id', { actualityGroup: { $in: ['inactive', 'paused'] } });
-            addAndFilter(stageFilter, { propertyId: { $nin: unavailableIds } });
-         }
-         if (!['inspection_reserved', 'inactive', 'paused'].includes(stage)) {
-            addAndFilter(stageFilter, {
-               $or: [
-                  { 'inspectionReservation.expiresAt': { $exists: false } },
-                  { 'inspectionReservation.expiresAt': null },
-                  { 'inspectionReservation.expiresAt': { $lte: now } },
-               ],
-            });
-         }
+      if (phoneFilter) {
+         const phone = getPhoneValidation(phoneFilter);
+         if (!phone.isValid) return Response.json({ error: 'Некоректний номер для фільтра.' }, { status: 400 });
+         addAndFilter(filter, { $or: [
+            { 'attrs.phoneNormalized': phone.normalized },
+            { 'attrs.phoneIndexVersion': { $ne: 1 }, phone: legacyPhonePattern(phone.normalized) },
+         ] });
       }
       if (source && source !== 'all') filter.source = source;
 
@@ -601,26 +544,41 @@ export const GET = async (req) => {
 
       qualityFilters.forEach((value) => applyQualityFilter(filter, value));
 
-      const listFilter = { $and: [filter, stageFilter] };
-      const [total, rawItems, stats, sources] = await Promise.all([
-         LeadProperty.countDocuments(listFilter),
-         LeadProperty.find(listFilter)
-            .populate('assignedToEmployee', 'name fullName surname role')
-            .populate('propertyId', 'title actualityGroup actualityStatus actualityNote crmStage assignee')
-            .populate('inspectionReservation.reservedByEmployee', 'name fullName surname role color avatarUrl')
-            .populate('duplicateOf', 'title source sourceUrl')
-            .populate('duplicatePropertyId', 'title location_text crmStage actualityGroup')
-            .sort(callQueue === 'callbacks' || callQueue === 'overdue' ? { 'callQueue.nextContactAt': 1, _id: 1 } : callQueue === 'requests' ? { callPriorityRank: -1, importedAt: -1, _id: -1 } : { importedAt: -1, _id: -1 })
-            .skip(skip)
-            .limit(pageSize)
-            .lean(),
-         getParsingStats(filter, now),
-         LeadProperty.distinct('source'),
+      const catalogBase = sp.get('catalog') === 'base';
+      if (catalogBase) addAndFilter(filter, { duplicateOf: null, baseRemovedAt: null, stage: { $in: ['qualified', 'moved'] } });
+      const sorting = catalogBase ? { updatedAt: -1, _id: -1 } : callQueue === 'callbacks' || callQueue === 'overdue' ? { 'callQueue.nextContactAt': 1, _id: 1 } : callQueue === 'requests' ? { callPriorityRank: -1, importedAt: -1, _id: -1 } : { importedAt: -1, _id: -1 };
+      async function pageRows() {
+         if ((!stage || stage === 'all') && !catalogBase && callQueue !== 'retry') {
+            const [total, items] = await Promise.all([LeadProperty.countDocuments(filter), LeadProperty.find(filter).select('-parsingIntake').sort(sorting).skip(skip).limit(pageSize).lean()]);
+            return { total, items };
+         }
+         const pipeline = [{ $match: filter }, ...(callQueue === 'retry' ? retryCallQueueStages(Communication.collection.name) : []), parsingPropertyLookup(), { $set: { displayStage: parsingStageExpression(now) } }];
+         if (catalogBase) pipeline.push({ $match: { displayStage: { $ne: 'objects' }, 'linked.crmStage': { $nin: ['rs', 'ds', 'zs'] } } });
+         if (stage && stage !== 'all') pipeline.push({ $match: { displayStage: stage } });
+         pipeline.push({ $facet: { items: [{ $sort: sorting }, { $skip: skip }, { $limit: pageSize }, { $unset: ['linked', 'parsingIntake'] }], count: [{ $count: 'total' }] } });
+         const [result] = await LeadProperty.aggregate(pipeline);
+         return { items: result?.items || [], total: result?.count[0]?.total || 0 };
+      }
+      const [rows, stats, sources] = await Promise.all([pageRows(), getParsingStats(filter, now, { retryOnly: callQueue === 'retry' }), LeadProperty.distinct('source')]);
+      const total = rows.total;
+      const rawItems = await LeadProperty.populate(rows.items, [
+         { path: 'assignedToEmployee', select: 'name fullName surname role' },
+         { path: 'propertyId', select: 'title actualityGroup actualityStatus actualityNote crmStage assignee inspectedAt createdByEmployee owner', populate: { path: 'assignee', select: 'name fullName surname' } },
+         { path: 'inspectionReservation.reservedByEmployee', select: 'name fullName surname role color avatarUrl' },
+         { path: 'duplicateOf', select: 'title source sourceUrl propertyId inspectionReview', populate: { path: 'propertyId', select: 'title crmStage assignee actualityGroup' } },
+         { path: 'duplicatePropertyId', select: 'title location_text crmStage actualityGroup' },
       ]);
 
       const phoneIntelMap = await buildPhoneIntelMap(rawItems);
       const itemsWithPhoneIntel = attachPhoneIntel(rawItems, phoneIntelMap);
-      const items = await attachLastCommunications(itemsWithPhoneIntel);
+      let items = await attachLastCommunications(itemsWithPhoneIntel);
+      if (catalogBase) {
+         const actor = await withPropertyOwnerContactScope(await getSessionUser());
+         items = items.map(item => {
+            const summary = parsingCandidateForUser(actor, item, item.propertyId);
+            return { ...summary, displayStage: item.displayStage, propertyId: item.propertyId, importedAt: item.importedAt, sourceLeadId: item._id };
+         });
+      }
 
       return Response.json({ items, total, page, pageSize, sources, stats }, { status: 200 });
    } catch (error) {

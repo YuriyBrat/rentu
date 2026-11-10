@@ -43,6 +43,7 @@ import ObjectWorkRowCard from './ObjectWorkRowCard2';
 
 import EditPropertyDialog from '@/crm_components/EditPropertyDialog';
 import { createProperty, updateProperty } from '@/utils/crm/propertyApi';
+import ParsingObjectDialog from '@/crm_components/ParsingObjectDialog';
 
 const MAX_FILES = 25;
 
@@ -339,6 +340,7 @@ export default function ObjectsPage() {
    const [showAdvertisingRows, setShowAdvertisingRows] = useState(true);
 
    const [editingItem, setEditingItem] = useState(null);
+   const [parsingLinkItem, setParsingLinkItem] = useState(null);
    const [employees, setEmployees] = useState([]);
    const [employeeAnchor, setEmployeeAnchor] = useState(null);
    const [defaultsApplied, setDefaultsApplied] = useState(false);
@@ -530,10 +532,12 @@ export default function ObjectsPage() {
       if (userLoading || defaultsApplied) return;
       if (user?.isFallbackAdmin && !currentEmployeeId && !employees.length) return;
 
+      const linkedProperty = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('property');
+      if (linkedProperty) setQ(linkedProperty);
       setFilters((p) => ({
          ...p,
-         assignee: currentEmployeeId || '',
-         actualityGroup: p.actualityGroup || 'active',
+         assignee: linkedProperty ? '' : currentEmployeeId || '',
+         actualityGroup: linkedProperty ? '' : p.actualityGroup || 'active',
       }));
       setDefaultsApplied(true);
    }, [currentEmployeeId, defaultsApplied, employees.length, user?.isFallbackAdmin, userLoading]);
@@ -1088,6 +1092,7 @@ export default function ObjectsPage() {
                   item={p}
                   onDelete={handleDelete}
                   onEdit={(item) => setEditingItem(item)}
+                  onLinkParsing={setParsingLinkItem}
                   // onRefresh={() => load()}
                    onRefresh={() => load(q, filters)}
                    showAdvertisingRows={showAdvertisingRows}
@@ -1113,6 +1118,8 @@ export default function ObjectsPage() {
                />
             )}
          </Stack>
+
+         {parsingLinkItem && <ParsingObjectDialog key={parsingLinkItem._id} property={parsingLinkItem} onClose={() => setParsingLinkItem(null)} onSaved={() => load(q, filters)} />}
 
          <CreatePropertyDialog
             open={openCreate}

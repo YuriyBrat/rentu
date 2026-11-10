@@ -64,7 +64,7 @@ async function testSubmission() {
    await Promise.all([reached.submit(), reached.submit()]);
    assert.equal(reached.state.calls.size, 1, 'Double click creates one call');
    assert.equal(reached.state.patches.length, 1);
-   assert.equal(reached.state.patches[0].action, 'moveToObjects');
+   assert.equal(reached.state.patches[0].action, 'markBase');
    assert.equal(reached.state.patches[0].editableFields,true);
    assert.equal(reached.state.patches[0].contactType,'owner');
    assert.equal(reached.state.patches[0].phone,'0971234567');
@@ -136,6 +136,7 @@ async function testServer() {
 }
 
 async function testCounter() {
+   const { communicationCallOutcomeExpression } = await import('../utils/crm/communicationOutcome.mjs');
    const source = fs.readFileSync('app/api/crm/parsing/route.js', 'utf8');
    const code = source.slice(source.indexOf('async function attachLastCommunications('), source.indexOf('function applyQualityFilter('));
    const events = [
@@ -150,15 +151,26 @@ async function testCounter() {
       if (Array.isArray(value)) return value.map(part => evaluate(part, row));
       if (!value || typeof value !== 'object') return value;
       if ('$eq' in value) { const [a,b] = evaluate(value.$eq,row); return a === b; }
+      if ('$ne' in value) { const [a,b] = evaluate(value.$ne,row); return a !== b; }
+      if ('$ifNull' in value) { const [a,b] = evaluate(value.$ifNull,row); return a ?? b; }
+      if ('$trim' in value) return evaluate(value.$trim.input,row).trim();
+      if ('$regexMatch' in value) return new RegExp(value.$regexMatch.regex,value.$regexMatch.options).test(evaluate(value.$regexMatch.input,row));
+      if ('$switch' in value) { const found = value.$switch.branches.find(branch => evaluate(branch.case,row)); return evaluate(found ? found.then : value.$switch.default,row); }
       if ('$in' in value) { const [a,b] = evaluate(value.$in,row); return b.includes(a); }
       if ('$and' in value) return evaluate(value.$and,row).every(Boolean);
       if ('$cond' in value) return evaluate(value.$cond[0],row) ? evaluate(value.$cond[1],row) : evaluate(value.$cond[2],row);
+      if (Object.keys(value).every(key => !key.startsWith('$'))) return Object.fromEntries(Object.entries(value).map(([key,child]) => [key,evaluate(child,row)]));
       throw new Error('Unknown counter expression');
    };
-   const context = vm.createContext({ Communication: { aggregate: async pipeline => {
+   const managerId = '507f1f77bcf86cd799439022';
+   const context = vm.createContext({ communicationCallOutcomeExpression, Types: { ObjectId: { isValid: value => /^[a-f0-9]{24}$/.test(value) } }, Employee: { find: filter => {
+      assert.deepEqual(Array.from(filter._id.$in), [managerId]);
+      return { select: fields => { assert.equal(fields, 'name fullName surname'); return { lean: async () => [{ _id: managerId, fullName: 'QA Another Manager' }] }; } };
+   } }, Communication: { aggregate: async pipeline => {
       const group = pipeline.find(step => step.$group).$group;
       return [{
          _id: 'property', communicationCount: events.length,
+         calls: [...events].sort((a,b) => +new Date(b.happenedAt || 0) - +new Date(a.happenedAt || 0)).map(row => evaluate(group.calls.$push,row)),
          missedCallCount: events.reduce((count,row) => count + evaluate(group.missedCallCount.$sum,row),0),
          missedCallTimes: events.map(row => evaluate(group.missedCallTimes.$push,row)),
          hasSuccessfulCall: events.some(row => evaluate(group.hasSuccessfulCall.$max,row)),
@@ -172,6 +184,21 @@ async function testCounter() {
    events.splice(2,1);
    events.push({ type:'sms',meta:{callCenter:{outcome:'reached'}} });
    assert.equal((await context.attachLastCommunications([{ _id: 'property' }]))[0].hasSuccessfulCall,false,'Notes and SMS do not confirm a phone conversation');
+   events.push({ type:'call', happenedAt:'2026-11-05T13:32:00Z', tone:'info', text:'приємна розмова, готовий об’єкт до огляду', responsibleEmployee:managerId });
+   const legacy = (await context.attachLastCommunications([{ _id: 'property' }]))[0];
+   assert.equal(legacy.hasSuccessfulCall,true,'Legacy manual conversation by another manager hides the badge');
+   assert.equal(legacy.missedCallCount,2,'Original unsuccessful calls remain in history');
+   assert.equal(legacy.lastCallOutcome,'reached','Row summary follows the newer conversation, not the stale queue outcome');
+   assert.equal(legacy.lastCallAt,'2026-11-05T13:32:00Z');
+   assert.equal(legacy.lastCallEmployeeName,'QA Another Manager','Manager comes from the latest call, independently of the currently logged in user');
+   events.push({ type:'note', happenedAt:'2026-11-06T13:32:00Z', text:'Document note' });
+   const withNote = (await context.attachLastCommunications([{ _id: 'property' }]))[0];
+   assert.equal(withNote.lastCallOutcome,'reached','A later note does not replace the last phone result');
+   assert.equal(withNote.lastCallEmployeeName,'QA Another Manager');
+   events.pop();
+   events.pop(); events.push({ type:'call', text:'Недодзвін' });
+   const failed = (await context.attachLastCommunications([{ _id: 'property' }]))[0];
+   assert.equal(failed.hasSuccessfulCall,false); assert.equal(failed.missedCallCount,3,'Legacy missed call is counted as a failure');
    console.log('PASS: failure history is preserved; successful calls confirm contact; notes and SMS do not.');
 }
 
@@ -219,49 +246,27 @@ async function testNewQueue() {
 }
 
 async function testExistingPropertyDecision() {
+   // Graph/market transactions are exercised against MongoDB by test-parsing-objects.cjs.
+   // Here we verify that the real PATCH delegates the normalized decision exactly once.
    const helper = fs.readFileSync('utils/crm/callCenter.js','utf8').replace(/export (const|function)/g,'$1');
    const route = fs.readFileSync('app/api/crm/parsing/[id]/route.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export const /g,'const ');
-   const property = { _id:'507f1f77bcf86cd799439012',actualityGroup:'active',crmStage:'base' };
-   const item = { _id:'507f1f77bcf86cd799439011',stage:'moved',sourceId:'source:1',propertyId:property._id,callQueue:{ownerKey:'alice',expiresAt:new Date(Date.now()+60000)},async save(){} };
-   let creates = 0;
-   const context = vm.createContext({
-      ...phoneUtils,...marketUtils,
-      Date,Response,console,randomUUID,connectDB:async()=>{},
+   const item = { _id:'507f1f77bcf86cd799439011',stage:'moved',sourceId:'source:1',propertyId:'507f1f77bcf86cd799439012',callQueue:{ownerKey:'alice',expiresAt:new Date(Date.now()+60000)},async save(){} };
+   const decisions = [];
+   const context = vm.createContext({ ...phoneUtils,...marketUtils,Date,Response,console,randomUUID,connectDB:async()=>{},
       getSessionUser:async()=>({user:{id:'alice',name:'Alice'},userId:'alice',role:'callcenter'}),
-      LeadProperty:{findById:async()=>item},
-      Property:{findById:async()=>property,findByIdAndUpdate:async(id,update)=>{assert.equal(String(id),property._id);Object.assign(property,update.$set);return property;},create:async()=>{creates++;throw new Error('Duplicate property');}},
+      assertObjectActor:actor=>assert.equal(actor.role,'callcenter'),
+      LeadProperty:{findById:()=>({then:resolve=>Promise.resolve(item).then(resolve),populate(){return this;},lean:async()=>item})},
+      mutateParsingObject:async(id,body,actor,options)=>{decisions.push({id,body,actor,options});return {ok:true,propertyId:item.propertyId};},
       pickActivitySnapshot:value=>({stage:value.stage,propertyId:value.propertyId}),buildActivityDiff:()=>[],logActivity:async()=>{},
    });
    vm.runInContext(helper+'\n'+route+'\nglobalThis.patch = PATCH;',context);
-   const call = async body=>context.patch({json:async()=>body},{params:{id:item._id}});
-   assert.equal((await call({action:'moveToObjects',actualityGroup:'inactive',marketReason:'removed'})).status,200);
-   assert.equal(property.actualityGroup,'inactive');
-   assert.equal(item.reviewStatus,'not_actual');
-   assert.equal(property.actualityStatus,'Неактуальний. Знятий з реалізації');
-   const soldResponse=await call({action:'moveToObjects',actualityGroup:'inactive',marketReason:'sold_owner'});
-   assert.equal(soldResponse.status,200);
-   const soldItem=(await soldResponse.json()).item;
-   assert.equal(soldItem.propertyId.actualityNote,'sold_owner');
-   assert.equal(marketUtils.getParsingMarketState(soldItem).label,'Проданий власником');
-   assert.equal(property.actualityStatus,'Неактуальний. Реалізований не мною');
-   assert.ok(property.inactiveAt);
-   assert.equal(property.inactiveNote,'Проданий власником');
-   const pausedResponse=await call({action:'moveToObjects',actualityGroup:'paused',marketReason:'deposit'});
-   assert.equal(pausedResponse.status,200);
-   assert.equal(marketUtils.getParsingMarketState((await pausedResponse.json()).item).label,'Завдаток');
-   assert.equal(property.actualityStatus,'Зупинений. Завдаток не мій');
-   item.callCenter = {verifiedAddressText:'Стара точна адреса'};
-   assert.equal((await call({action:'moveToObjects',actualityGroup:'active',editableFields:true,location_text:'Уточнена адреса'})).status,200);
-   assert.equal(property.actualityGroup,'active');
-   assert.equal(item.location_text,'Уточнена адреса');
-   assert.equal(property.location_text,'Уточнена адреса','Existing Base property receives the same corrected address');
-   assert.equal(item.callCenter.verifiedAddressText,undefined,'The legacy address is removed when the canonical address is saved');
-   assert.equal(property.crmStage,'base');
-   assert.equal(creates,0);
+   const call = body=>context.patch({json:async()=>body},{params:{id:item._id}});
+   assert.equal((await call({action:'moveToObjects',actualityGroup:'inactive',marketReason:'sold_owner'})).status,200);
+   assert.equal(decisions.length,1);assert.equal(decisions[0].body.action,'base');assert.equal(decisions[0].body.marketReason,'sold_owner');assert.equal(decisions[0].options.callCenter,true);
    item.callQueue.ownerKey='bob';
-   assert.equal((await call({action:'moveToObjects',actualityGroup:'inactive'})).status,409);
-   assert.equal(property.actualityGroup,'active');
-   console.log('PASS: existing Base property actuality changes without duplicating or changing its CRM stage; another operator is blocked.');
+   assert.equal((await call({action:'moveToObjects',actualityGroup:'active'})).status,409);
+   assert.equal(decisions.length,1,'Another operator never reaches the transactional decision');
+   console.log('PASS: market decision delegates to canonical workflow once; another operator remains blocked.');
 }
 
 async function testContactTransfer() {
@@ -270,53 +275,21 @@ async function testContactTransfer() {
    const modelContext = vm.createContext({...phoneIndexUtils,Schema:mongoose.Schema,model:mongoose.model,models:mongoose.models});
    vm.runInContext(modelSource,modelContext);
    const item = modelContext.LeadProperty.hydrate({_id:new mongoose.Types.ObjectId(),stage:'raw',sourceId:'source:contact',phone:'old phone',location_text:'Приблизна адреса',callCenter:{verifiedAddressText:'Стара точна адреса'},attrs:{contactType:'unknown',sourceMarker:'keep'}});
-   let savedContactType;
-   item.save = async () => {
-      assert.ok(item.isModified('attrs'),'Mongoose Mixed contact type is marked for persistence');
-      savedContactType = item.attrs.contactType;
-   };
-   let createdProperty;
+   let savedContactType, transfers=0;
+   item.save = async()=>{savedContactType=item.attrs.contactType;};
    const helper = fs.readFileSync('utils/crm/callCenter.js','utf8').replace(/export (const|function)/g,'$1');
    const route = fs.readFileSync('app/api/crm/parsing/[id]/route.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export const /g,'const ');
    const context = vm.createContext({...phoneUtils,...marketUtils,Date,Response,console,randomUUID,connectDB:async()=>{},
-      getSessionUser:async()=>({user:{id:'alice'},userId:'alice',role:'callcenter'}),
+      getSessionUser:async()=>({user:{id:'alice'},userId:'alice',role:'callcenter'}),assertObjectActor:()=>{},
       LeadProperty:{findById:()=>({then:resolve=>Promise.resolve(item).then(resolve),populate(){return this;},lean:async()=>item})},
-      Property:{create:async data=>{createdProperty={...data,_id:new mongoose.Types.ObjectId()};return createdProperty;}},
-      buildPhoneIntelMap:async()=>({}),attachPhoneIntel:items=>items,
-      pickActivitySnapshot:()=>({}),buildActivityDiff:()=>[],logActivity:async()=>{},
+      mutateParsingObject:async()=>{transfers++;assert.equal(item.phone,'0971234567');assert.equal(item.leadname,'Олена');assert.equal(savedContactType,'owner');assert.equal(item.callCenter.verifiedAddressText,undefined);return {ok:true};},
+      buildPhoneIntelMap:async()=>({}),attachPhoneIntel:items=>items,pickActivitySnapshot:()=>({}),buildActivityDiff:()=>[],logActivity:async()=>{},
    });
    vm.runInContext(helper+'\n'+route+'\nglobalThis.patch = PATCH;',context);
    const response = await context.patch({json:async()=>({action:'moveToObjects',actualityGroup:'active',editableFields:true,contactType:'owner',phone:' 8 (097) 123-45-67 ',leadname:' Олена ',location_text:' Львів, вул. Наукова, 10, кв. 5 ',callCenter:{inspectionLoyalty:'yes'}})},{params:{id:String(item._id)}});
-   assert.equal(response.status,200);
-   assert.equal(item.phone,'0971234567');
-   assert.equal(item.leadname,'Олена');
-   assert.equal(savedContactType,'owner');
-   assert.equal(item.attrs.sourceMarker,'keep','Imported metadata is preserved');
-   assert.equal(createdProperty.owners[0].name,'Олена');
-   assert.equal(createdProperty.owners[0].phones[0],'0971234567','New Base property receives the edited contact in the same save');
-   assert.equal(item.location_text,'Львів, вул. Наукова, 10, кв. 5');
-   assert.equal(createdProperty.location_text,item.location_text,'New Base property receives the corrected main address');
-   assert.equal(item.callCenter.verifiedAddressText,undefined);
-   item.callCenter.verifiedAddressText='Застаріла окрема адреса';
-   const edited = await context.patch({json:async()=>({editableFields:true,location_text:'Адреса з редагування'})},{params:{id:String(item._id)}});
-   assert.equal(edited.status,200);
-   assert.equal(item.location_text,'Адреса з редагування','General editing changes the same address');
-   assert.equal(item.callCenter.verifiedAddressText,undefined);
-   const legacy = await context.patch({json:async()=>({callCenter:{verifiedAddressText:'Уточнення зі старої форми'}})},{params:{id:String(item._id)}});
-   assert.equal(legacy.status,200);
-   assert.equal(item.location_text,'Уточнення зі старої форми','Previously opened forms still save into the main address');
-   assert.equal(item.callCenter.verifiedAddressText,undefined);
-   item.propertyId=undefined;
-   item.stage='raw';
-   const firstInactive=await context.patch({json:async()=>({action:'moveToObjects',actualityGroup:'inactive',marketReason:'sold_owner'})},{params:{id:String(item._id)}});
-   assert.equal(firstInactive.status,200);
-   const firstItem=(await firstInactive.json()).item;
-   assert.equal(createdProperty.actualityGroup,'inactive');
-   assert.equal(createdProperty.actualityStatus,'Неактуальний. Реалізований не мною','First contact does not leave the Property defaulted to Active');
-   assert.equal(marketUtils.getParsingMarketState(firstItem).label,'Проданий власником');
-   console.log('PASS: real PATCH saves contact fields, marks Mixed metadata for persistence and transfers the updated owner into Base.');
+   assert.equal(response.status,200);assert.equal(transfers,1);assert.equal(item.attrs.sourceMarker,'keep');assert.equal(item.location_text,'Львів, вул. Наукова, 10, кв. 5');
+   console.log('PASS: edited phone/address/contact are persisted before canonical transfer; imported metadata survives.');
 }
-
 async function testInspectionReport() {
    const {Types} = require('mongoose');
    const fixedNow = new Date('2026-11-04T12:00:00Z');
@@ -349,7 +322,7 @@ async function testInspectionReport() {
    const chain = value=>({sort(){return this;},limit(){return this;},select(){return this;},lean:async()=>value});
    const helper = fs.readFileSync('utils/crm/callCenter.js','utf8').replace(/export (const|function)/g,'$1');
    const route = fs.readFileSync('app/api/crm/call-center/route.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export (const|async function)/g,'$1');
-   const context = vm.createContext({Date:TestDate,Intl,Types,Response,console,cachedCRMQuery:uncachedQuery,connectDB:async()=>{},
+   const context = vm.createContext({ ...await import('../utils/crm/communicationOutcome.mjs'), Date:TestDate,Intl,Types,Response,console,cachedCRMQuery:uncachedQuery,connectDB:async()=>{},
       getSessionUser:async()=>({user:{id:'alice'},userId:'alice',role:'callcenter'}),
       LeadProperty:{collection:{name:'leadproperties'},findOne:()=>chain(null),aggregate:async()=>[{}]},
       Communication:{findOne:()=>chain(null),find:()=>chain([]),aggregate:async()=>[]},
@@ -370,6 +343,7 @@ async function testInspectionReport() {
 
 async function testInterface() {
    const buttons = [];
+   const phoneButtons = [];
    const tooltips = [];
    const iconButtons = [];
    const textFields = [];
@@ -382,6 +356,7 @@ async function testInterface() {
          if (name === 'IconButton') iconButtons.push(props);
          if (name === 'TextField') textFields.push(props);
          if (name === 'Typography') typography.push(props);
+         if (name === 'Box' && props.component === 'button' && props['aria-label']?.includes('за номером')) phoneButtons.push(props);
          if (name === 'Dialog' && !props.open) return null;
          if (name === 'TextField') return React.createElement('label', null, props.label, React.createElement('input', { value: props.value || '', readOnly: true, disabled: props.disabled }));
          return React.createElement('div', null, props.children);
@@ -389,9 +364,11 @@ async function testInterface() {
    } });
    const theme = { text: '#fff', textSoft: '#aaa', border: '#333', accent: '#80f', accentLight: '#a8f', hover: '#222', bgPanel: '#111' };
    const common = {
+      '@/utils/crm/communicationOutcome.mjs': await import('../utils/crm/communicationOutcome.mjs'),
       '@mui/material': material,
       '@/utils/crm/phone': phoneUtils,
       '@/utils/crm/parsingMarket': marketUtils,
+      '@/utils/crm/parsingIdentity.mjs': vm.runInNewContext(fs.readFileSync('utils/crm/parsingIdentity.mjs', 'utf8').replace(/export (const|function)/g, '$1') + '\n({parsingDisplayStage});', { Date }),
       '@/app/(crm)/crm/context/CRMThemeContext': { useCRMTheme: () => ({ theme, mode: 'dark' }) },
       '../context/CRMThemeContext': { useCRMTheme: () => ({ theme, mode: 'dark' }) },
       '@/crm_components/communications/communicationMeta': { COMMUNICATION_TYPE_OPTIONS: [{value:'call',label:'Call'}], COMMUNICATION_TONE_OPTIONS: [{value:'info',label:'Info'}], toDatetimeLocal: () => '2026-11-02T12:00' },
@@ -451,8 +428,24 @@ async function testInterface() {
    shortPhoneField.onBlur();
    assert.equal(changedForm.phone,'0971234567');
    const helper = await load('utils/crm/callCenter.js');
+   const communicationMeta = await load('crm_components/communications/communicationMeta.js');
+   const timeline = await load('crm_components/communications/CommunicationTimeline.jsx',{'./communicationMeta':communicationMeta});
+   const timelineHtml = renderToStaticMarkup(React.createElement(timeline.default,{items:[{_id:'call',type:'call',tone:'info',text:'Conversation',responsibleEmployee:{name:'QA Call Manager'}}],theme,mode:'dark'}));
+   assert.ok(timelineHtml.includes('Менеджер:') && timelineHtml.includes('QA Call Manager'));
+   assert.ok(!timelineHtml.includes('Відповідальний:'),'Communication manager is distinct from the assigned property realtor');
    const workspace = await load('app/(crm)/crm/parsing/CallCenterWorkspace.jsx',{'@/utils/crm/callCenter':helper});
    const row = await load('app/(crm)/crm/parsing/ParsingRowCard.jsx',{'./CallCenterWorkspace':workspace});
+   const phoneSelections = [];
+   const phoneItem = { _id:'phone-source', stage:'qualified', phone:'+38 (097) 123-45-67', phoneIntel:{total:4,parsingCount:2} };
+   renderToStaticMarkup(React.createElement(row.default,{item:phoneItem,onPhoneFilter:value=>phoneSelections.push(value)}));
+   assert.equal(phoneButtons.at(-1).children,2,'Badge counts parsing advertisements, excluding Property copies');
+   assert.equal(phoneButtons.at(-1)['aria-pressed'],false);
+   phoneButtons.at(-1).onClick({stopPropagation(){}});
+   assert.deepEqual(phoneSelections,['0971234567']);
+   renderToStaticMarkup(React.createElement(row.default,{item:phoneItem,activePhone:'0971234567',onPhoneFilter:value=>phoneSelections.push(value)}));
+   assert.equal(phoneButtons.at(-1)['aria-pressed'],true,'Every row in the active phone group can toggle the filter off');
+   phoneButtons.at(-1).onClick({stopPropagation(){}});
+   assert.deepEqual(phoneSelections,['0971234567','0971234567']);
    const missedTimes = ['2026-11-03T09:12:00Z', '2026-11-02T08:03:00Z'];
    const item = {_id:'property',stage:'raw',lastCommunicationAt:new Date().toISOString(),missedCallCount:3,missedCallTimes:missedTimes,callQueue:{ownerKey:'alice',ownerName:'Alice',expiresAt:new Date(Date.now()+60000)}};
    let opens = 0;
@@ -478,6 +471,11 @@ async function testInterface() {
    const contactedHtml = renderToStaticMarkup(React.createElement(row.default,{item,workspace:{actor:{key:'alice',role:'callcenter'}}}));
    assert.ok(!contactedHtml.includes('н.д. 4'),'Badge stays hidden after first contact even when later attempts fail');
    assert.equal(iconButtons[0].sx.color,'#22c55e','Normal clock recency colors return after first successful contact');
+   const withStaleQueue = { ...item, callQueue: { lastOutcome:'no_answer' }, lastCallOutcome:'reached', lastCallAt:'2026-11-05T13:32:00Z', lastCallEmployeeName:'QA Another Manager' };
+   const updatedSummary = renderToStaticMarkup(React.createElement(row.default,{item:withStaleQueue,workspace:{actor:{key:'alice',role:'callcenter'}}}));
+   assert.ok(updatedSummary.includes('QA Another Manager'));
+   assert.ok(tooltips.some(tooltip => typeof tooltip.title === 'string' && tooltip.title.includes('Останній дзвінок') && tooltip.title.includes('Поговорили') && tooltip.title.includes('QA Another Manager')),'Call outcome remains available in the tooltip');
+   assert.ok(!updatedSummary.includes('Недодзвін'),'Footer no longer shows the old operator outcome after another manager records a conversation');
    renderToStaticMarkup(React.createElement(row.default,{item:{...item,phone:'12345'},workspace:{actor:{key:'alice',role:'callcenter'}}}));
    assert.equal(typography.find(props=>props.children==='12345').sx.color,'#ef4444','Invalid card phone is highlighted red');
    const soldItem={...item,stage:'moved',propertyId:{actualityGroup:'inactive',actualityNote:'sold_owner',crmStage:'base'}};
@@ -488,6 +486,21 @@ async function testInterface() {
    assert.equal(row.getParsingStageKey(depositItem),'paused','Paused status overrides earlier readiness for viewing');
    assert.ok(renderToStaticMarkup(React.createElement(row.default,{item:depositItem})).includes('Завдаток'));
    console.log('PASS: shared entrypoints, complete conversation form, minimal missed-call mode and rendered n.d. counter.');
+}
+
+function testPhoneFilterToggle() {
+   const start = pageSource.indexOf('   const togglePhoneFilter = '), end = pageSource.indexOf('   const chooseQueue = ',start);
+   const original = {q:'Street',stage:'base',source:'olx',callQueue:'retry',communicationFilter:'stale3',contactKind:'owner',qualityFilters:['photo']};
+   const context = vm.createContext({...original,phoneFilter:'',page:3,filtersBeforePhone:{current:null},getPhoneValidation:phoneUtils.getPhoneValidation});
+   for (const key of [...Object.keys(original),'phoneFilter','page']) context['set'+key[0].toUpperCase()+key.slice(1)] = value=>{context[key]=value;};
+   vm.runInContext(pageSource.slice(start,end)+'\nglobalThis.togglePhone = togglePhoneFilter;',context);
+   context.togglePhone('+38 (097) 123-45-67');
+   assert.equal(context.phoneFilter,'0971234567'); assert.equal(context.stage,'all'); assert.equal(context.callQueue,'all'); assert.equal(context.q,''); assert.equal(context.page,1);
+   context.togglePhone('0971234567');
+   assert.equal(context.phoneFilter,'');
+   for(const key of Object.keys(original)) assert.deepEqual(context[key],original[key],'Restore previous '+key);
+   assert.equal(context.filtersBeforePhone.current,null);
+   console.log('PASS: phone badge toggles exact group and restores previous search/queue/status filters');
 }
 
 async function testPhoneValidation() {
@@ -538,4 +551,4 @@ async function testPhoneValidation() {
    console.log('PASS: phone cleanup, prefix handling, nine-digit repair, format errors, API storage and false-match protection.');
 }
 
-(async()=>{ await testPhoneValidation(); await testSubmission(); await testServer(); await testCounter(); await testNewQueue(); await testExistingPropertyDecision(); await testContactTransfer(); await testInspectionReport(); await testInterface(); })().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{ await testPhoneValidation(); testPhoneFilterToggle(); await testSubmission(); await testServer(); await testCounter(); await testNewQueue(); await testExistingPropertyDecision(); await testContactTransfer(); await testInspectionReport(); await testInterface(); })().catch(error=>{console.error(error);process.exitCode=1;});

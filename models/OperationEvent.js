@@ -297,6 +297,8 @@ const OperationEventSchema = new Schema(
       },
 
       review: {
+         submissionId: { type: String },
+         sourceLeadId: { type: Schema.Types.ObjectId, ref: 'LeadProperty' },
          result: {
             type: String,
             enum: REVIEW_RESULTS,
@@ -311,7 +313,7 @@ const OperationEventSchema = new Schema(
          },
          source: {
             type: String,
-            enum: ['operations', 'properties'],
+            enum: ['operations', 'properties', 'parsing'],
             default: 'operations',
             index: true,
          },
@@ -375,5 +377,6 @@ OperationEventSchema.index({ occurredAt: -1, type: 1 });
 OperationEventSchema.index({ property: 1, occurredAt: -1 });
 OperationEventSchema.index({ lead: 1, occurredAt: -1 });
 OperationEventSchema.index({ financialProduct: 1, occurredAt: -1 });
+OperationEventSchema.index({ 'review.submissionId': 1 }, { unique: true, partialFilterExpression: { 'review.submissionId': { $type: 'string' } } });
 
 export default models.OperationEvent || model('OperationEvent', OperationEventSchema);

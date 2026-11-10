@@ -8,7 +8,7 @@ import { getSessionUser } from '@/utils/getSessionUser';
 import { randomUUID } from 'crypto';
 import { getCallActor, callClaimConflict } from '@/utils/crm/callCenter';
 import { getPhoneValidation } from '@/utils/crm/phone';
-import { buildParsingMarketPatch, parsingPropertySnapshot } from '@/utils/crm/parsingMarket';
+import { mutateParsingObject, assertObjectActor } from '@/utils/crm/parsingObjects';
 
 const STAGES = ['raw', 'processing', 'called', 'qualified', 'duplicate', 'fake', 'rejected', 'moved'];
 const INSPECTION_RESERVATION_HOURS = 24;
@@ -108,6 +108,7 @@ function canManageInspectionReservation(item, sessionUser) {
 
 async function canReserveForInspection(item) {
    if (!item || isInspectionReservationActive(item)) return false;
+   if (['paused', 'inactive'].includes(item.actualityGroup)) return false;
    if (['duplicate', 'fake', 'rejected'].includes(item.stage)) return false;
    if (['raw', 'processing', 'called', 'qualified'].includes(item.stage)) return true;
    if (item.stage !== 'moved' || !item.propertyId) return false;
@@ -182,72 +183,15 @@ function ensureSourceId(item) {
       : `local:${source}:${Date.now()}:${randomUUID()}`;
 }
 
-function buildPropertyData(lead, options = {}) {
-   const title = lead.title?.trim() || lead.location_text?.trim() || 'Обʼєкт з парсингу';
-
-   return {
-      title,
-      type_estate: lead.type_estate || '',
-      type_deal: lead.type_deal || '',
-      location_text: lead.location_text || '',
-      location: {
-         city: lead.location?.city || '',
-         street: lead.location?.street || '',
-         number: lead.location?.number || '',
-      },
-      rooms: lead.rooms,
-      square_tot: lead.square_tot,
-      floor: lead.floor,
-      floors: lead.floors,
-      cost: lead.cost,
-      currency: lead.currency || 'USD',
-      description: lead.description || '',
-      advantages: Array.isArray(lead.advantages) ? lead.advantages : [],
-      sourceLeadId: lead._id,
-      source: lead.source || 'parsing',
-      crmStage: 'base',
-      actualityGroup: options.actualityGroup || 'active',
-      actualityNote: options.actualityNote || '',
-      owners: lead.phone || lead.leadname || lead.email
-         ? [{
-            name: lead.leadname || '',
-            phones: lead.phone ? [lead.phone] : [],
-            emails: lead.email ? [lead.email] : [],
-            status: 'active',
-            isPrimary: true,
-            notes: lead.reviewNote || lead.callResult || '',
-         }]
-         : [],
-      advertisingLinks: lead.sourceUrl
-         ? [{
-            platform: ['olx', 'dimria', 'rieltor', 'facebook', 'instagram'].includes(lead.source)
-               ? lead.source
-               : 'other',
-            title: lead.source || 'Джерело',
-            url: lead.sourceUrl,
-            status: 'active',
-            sourceType: 'owner',
-            note: 'Імпортовано з парсингу',
-         }]
-         : [],
-      images: [],
-      workHistory: [{
-         type: 'note',
-         tone: 'info',
-         text: `Створено з бази парсингу${lead.source ? ` (${lead.source})` : ''}. Фото лишились у записі парсингу.`,
-      }],
-   };
-}
-
 export const GET = async (_request, { params }) => {
    try {
       await connectDB();
 
       const item = await LeadProperty.findById(params.id)
          .populate('assignedToEmployee', 'name fullName surname role')
-         .populate('propertyId', 'title actualityGroup actualityStatus actualityNote crmStage assignee')
+         .populate({ path: 'propertyId', select: 'title actualityGroup actualityStatus actualityNote crmStage assignee inspectedAt', populate: { path: 'assignee', select: 'name fullName surname' } })
          .populate('inspectionReservation.reservedByEmployee', 'name fullName surname role color avatarUrl')
-         .populate('duplicateOf', 'title source sourceUrl')
+         .populate({ path: 'duplicateOf', select: 'title source sourceUrl propertyId inspectionReview', populate: { path: 'propertyId', select: 'title crmStage assignee actualityGroup' } })
          .populate('duplicatePropertyId', 'title location_text crmStage actualityGroup')
          .lean();
 
@@ -323,9 +267,9 @@ export const PATCH = async (request, { params }) => {
 
          const reserved = await LeadProperty.findById(item._id)
             .populate('assignedToEmployee', 'name fullName surname role')
-            .populate('propertyId', 'title actualityGroup actualityStatus actualityNote crmStage assignee')
+            .populate({ path: 'propertyId', select: 'title actualityGroup actualityStatus actualityNote crmStage assignee inspectedAt', populate: { path: 'assignee', select: 'name fullName surname' } })
             .populate('inspectionReservation.reservedByEmployee', 'name fullName surname role color avatarUrl')
-            .populate('duplicateOf', 'title source sourceUrl')
+            .populate({ path: 'duplicateOf', select: 'title source sourceUrl propertyId inspectionReview', populate: { path: 'propertyId', select: 'title crmStage assignee actualityGroup' } })
             .populate('duplicatePropertyId', 'title location_text crmStage actualityGroup')
             .lean();
 
@@ -342,75 +286,26 @@ export const PATCH = async (request, { params }) => {
          }, { status: 423 });
       }
 
-      if (body?.action === 'moveToObjects') {
+      if (['markBase', 'moveToObjects'].includes(body?.action) || body?.duplicateOf) {
+         assertObjectActor(sessionUser);
+         if (!sessionUser.isFallbackAdmin && !['owner', 'admin', 'manager', 'realtor', 'callcenter'].includes(sessionUser.role)) return Response.json({ error: 'Недостатньо прав.' }, { status: 403 });
+         if (['markBase', 'moveToObjects'].includes(body?.action) && item.duplicateOf) return Response.json({ error: 'Відкрий еталон цього оголошення.' }, { status: 409 });
          if (body?.editableFields === true) applyEditableFields(item, body);
          const hasAddress = applyCallCenterFields(item, body);
-
-         if (item.propertyId) {
-            const actualityGroup = ['active', 'paused', 'inactive'].includes(body?.actualityGroup) ? body.actualityGroup : 'active';
-            const previous = await Property.findById(item.propertyId);
-            if (!previous) return Response.json({ error: 'Пов’язаний об’єкт у Базі не знайдено.' }, { status: 404 });
-            const property = await Property.findByIdAndUpdate(item.propertyId, { $set: {
-               ...buildParsingMarketPatch(actualityGroup, body?.marketReason, previous, body?.actualityNote),
-               ...(hasAddress ? { location_text: item.location_text } : {}),
-            } }, { new: true, runValidators: true });
-            if (!property) return Response.json({ error: 'Пов’язаний об’єкт у Базі не знайдено.' }, { status: 404 });
-            item.stage = 'moved';
-            item.reviewStatus = actualityGroup === 'inactive' ? 'not_actual' : 'actual';
-            if (actualityGroup !== 'active') item.inspectionReservation = undefined;
-            ensureSourceId(item);
-            await item.save();
-            const afterSnapshot = pickActivitySnapshot(item);
-            await logActivity({
-               entityType: 'leadProperty',
-               entityId: item._id,
-               action: 'moved',
-               sessionUser,
-               source: 'manual',
-               title: item.title || item.location_text || item.sourceUrl || '',
-               message: 'Повторно підтверджено перенос парсингу в Property',
-               before: beforeSnapshot,
-               after: afterSnapshot,
-               diff: buildActivityDiff(beforeSnapshot, afterSnapshot),
-               meta: { propertyId: item.propertyId, actualityGroup, marketReason: body?.marketReason || '' },
-            });
-            return Response.json({ item: { ...(item.toObject ? item.toObject() : item), propertyId: parsingPropertySnapshot(property) }, propertyId: item.propertyId }, { status: 200 });
-         }
-
-         const actualityGroup = ['active', 'paused', 'inactive'].includes(body?.actualityGroup) ? body.actualityGroup : 'active';
-         const property = await Property.create({
-            ...buildPropertyData(item),
-            ...buildParsingMarketPatch(actualityGroup, body?.marketReason, {}, body?.actualityNote),
-         });
-         item.stage = 'moved';
-         item.propertyId = property._id;
-         item.reviewStatus = body?.actualityGroup === 'inactive' ? 'not_actual' : 'actual';
-         if (actualityGroup !== 'active') item.inspectionReservation = undefined;
-         item.lastCallAt = item.lastCallAt || new Date();
          ensureSourceId(item);
          await item.save();
-         const afterSnapshot = pickActivitySnapshot(item);
-         await logActivity({
-            entityType: 'leadProperty',
-            entityId: item._id,
-            action: 'moved',
-            sessionUser,
-            source: 'manual',
-            title: item.title || item.location_text || item.sourceUrl || '',
-            message: 'Перенесено запис парсингу в Property',
-            before: beforeSnapshot,
-            after: afterSnapshot,
-            diff: buildActivityDiff(beforeSnapshot, afterSnapshot),
-            meta: {
-               propertyId: property._id,
-               actualityGroup: body?.actualityGroup || 'active',
-               marketReason: body?.marketReason || '',
-            },
-         });
-
-         return Response.json({ item: { ...(item.toObject ? item.toObject() : item), propertyId: parsingPropertySnapshot(property) }, property }, { status: 200 });
+         const result = await mutateParsingObject(item._id, body.duplicateOf
+            ? { action: 'duplicate', canonicalId: body.duplicateOf, confirmDraftMerge: body.confirmDraftMerge === true }
+            : { ...body, action: 'base', syncAddress: hasAddress }, sessionUser, { callCenter: true });
+         const saved = await LeadProperty.findById(item._id)
+            .populate({ path: 'propertyId', select: 'title actualityGroup actualityStatus actualityNote crmStage assignee inspectedAt', populate: { path: 'assignee', select: 'name fullName surname' } })
+            .populate({ path: 'duplicateOf', select: 'title source sourceUrl propertyId inspectionReview', populate: { path: 'propertyId', select: 'title crmStage assignee actualityGroup' } })
+            .lean();
+         return Response.json({ ...result, item: saved });
       }
-
+      if (body?.stage === 'duplicate' && !item.duplicateOf) return Response.json({ error: 'Обери еталон у парсингу.' }, { status: 400 });
+      if (body?.duplicateOf !== undefined || (item.duplicateOf && body?.stage && body.stage !== 'duplicate')) return Response.json({ error: 'Зміни групи дублів виконуються через прив’язку до еталона.' }, { status: 409 });
+      if (body?.duplicatePropertyId) return Response.json({ error: 'Використай дію «Прив’язати до об’єкта».' }, { status: 400 });
       if (STAGES.includes(body?.stage)) item.stage = body.stage;
       if (body?.reviewStatus !== undefined) item.reviewStatus = body.reviewStatus || '';
       if (body?.callResult !== undefined) item.callResult = String(body.callResult || '').trim();
@@ -423,17 +318,6 @@ export const PATCH = async (request, { params }) => {
       if (body?.sourceCheckedAt !== undefined) item.sourceCheckedAt = parseDate(body.sourceCheckedAt);
       if (body?.editableFields === true) applyEditableFields(item, body);
       applyCallCenterFields(item, body);
-
-      if (item.stage === 'duplicate' && !item.duplicatePropertyId) {
-         const phone = getPhoneValidation(item.phone);
-         const phoneTail = phone.isValid ? phone.normalized.slice(-9) : '';
-         if (phoneTail) {
-            const match = await Property.findOne({ 'owners.phones': { $regex: phoneTail } })
-               .select('_id')
-               .lean();
-            if (match?._id) item.duplicatePropertyId = match._id;
-         }
-      }
 
       ensureSourceId(item);
       await item.save();
@@ -461,9 +345,9 @@ export const PATCH = async (request, { params }) => {
 
       const saved = await LeadProperty.findById(item._id)
          .populate('assignedToEmployee', 'name fullName surname role')
-         .populate('propertyId', 'title actualityGroup actualityStatus actualityNote crmStage assignee')
+         .populate({ path: 'propertyId', select: 'title actualityGroup actualityStatus actualityNote crmStage assignee inspectedAt', populate: { path: 'assignee', select: 'name fullName surname' } })
          .populate('inspectionReservation.reservedByEmployee', 'name fullName surname role color avatarUrl')
-         .populate('duplicateOf', 'title source sourceUrl')
+         .populate({ path: 'duplicateOf', select: 'title source sourceUrl propertyId inspectionReview', populate: { path: 'propertyId', select: 'title crmStage assignee actualityGroup' } })
          .populate('duplicatePropertyId', 'title location_text crmStage actualityGroup')
          .lean();
 
@@ -473,7 +357,7 @@ export const PATCH = async (request, { params }) => {
       return Response.json({ item: savedWithPhoneCount }, { status: 200 });
    } catch (error) {
       console.error(error);
-      return new Response('Error updating parsed property', { status: 500 });
+      return Response.json({ error: error.status ? error.message : 'Не вдалося оновити оголошення.' }, { status: error.status || 500 });
    }
 };
 
@@ -493,6 +377,9 @@ export const DELETE = async (_request, { params }) => {
       }
       const beforeSnapshot = pickActivitySnapshot(item);
 
+      if (await LeadProperty.exists({ duplicateOf: item._id }) || await Property.exists({ sourceLeadId: item._id })) {
+         return Response.json({ error: 'Це еталон із прив’язаними оголошеннями або об’єктом. Його видалення розірве зв’язки.' }, { status: 409 });
+      }
       const publicIds = (Array.isArray(item.images) ? item.images : [])
          .map((image) => image?.public_id)
          .filter(Boolean);

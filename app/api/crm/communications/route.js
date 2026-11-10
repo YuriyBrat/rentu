@@ -14,6 +14,8 @@ import { getCallActor, callClaimConflict } from '@/utils/crm/callCenter';
 import Property from '@/models/Property';
 import { buildPropertyAccessFilter, combineMongoFilters } from '@/utils/crm/accessControl';
 import { canViewPropertyOwnerContacts, redactPropertyOwnerContactText, withPropertyOwnerContactScope } from '@/utils/crm/propertyVisibility';
+import { communicationCallOutcome } from '@/utils/crm/communicationOutcome.mjs';
+import { parsingCommunicationScope } from '@/utils/crm/communicationScope';
 
 void Employee;
 void OperationEvent;
@@ -84,18 +86,20 @@ export const GET = async (req) => {
             .select('assignee createdByEmployee owner owners phoneKeys').lean();
          if (!property) return Response.json({ error: 'Property not found' }, { status: 404 });
       }
-      const filter = { entityType, entityId };
+      const objectScope = entityType === 'leadProperty' && sp.get('scope') === 'object'
+         ? await parsingCommunicationScope(entityId, sessionUser) : null;
+      const filter = objectScope?.filter || { entityType, entityId };
       const total = await Communication.countDocuments(filter);
       const rawItems = await Communication.find(filter)
          .populate('responsibleEmployee', 'name fullName surname role color avatarUrl')
          .populate('createdByEmployee', 'name fullName surname role color avatarUrl')
          .populate('operationEvent', 'type occurredAt resultDescription')
-         .sort({ happenedAt: -1, createdAt: -1 })
+         .sort({ happenedAt: -1, createdAt: -1, _id: -1 })
          .skip(skip)
          .limit(pageSize)
          .lean();
 
-      const items = rawItems.map(mapCommunication);
+      const items = objectScope ? objectScope.redact(rawItems.map(mapCommunication)) : rawItems.map(mapCommunication);
       return Response.json({
          items: property && !canViewPropertyOwnerContacts(sessionUser, property)
             ? redactPropertyOwnerContactText(property, items) : items,
@@ -103,6 +107,7 @@ export const GET = async (req) => {
       }, { status: 200 });
    } catch (error) {
       console.error(error);
+      if (error.status) return Response.json({ error: error.message }, { status: error.status });
       return new Response('Error fetching communications', { status: 500 });
    }
 };
@@ -127,6 +132,9 @@ export const POST = async (request) => {
       }
 
       const sessionEmployeeId = objectIdOrNull(sessionUser?.employeeId);
+      const meta = body?.meta && typeof body.meta === 'object' ? { ...body.meta } : {};
+      const outcome = communicationCallOutcome({ type: body?.type, text: body?.text, meta });
+      if (outcome) meta.callCenter = { ...(meta.callCenter || {}), outcome };
       const item = await Communication.create({
          entityType,
          entityId,
@@ -137,7 +145,7 @@ export const POST = async (request) => {
          responsibleEmployee: objectIdOrNull(body?.responsibleEmployee) || sessionEmployeeId,
          createdByEmployee: objectIdOrNull(body?.createdByEmployee) || sessionEmployeeId,
          operationEvent: objectIdOrNull(body?.operationEvent),
-         meta: body?.meta && typeof body.meta === 'object' ? body.meta : {},
+         meta,
       });
       await logActivity({
          entityType: 'communication',

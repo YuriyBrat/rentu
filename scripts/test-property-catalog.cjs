@@ -64,11 +64,12 @@ const Property = {
 const employees = [{ _id: own, manager: superior }, { _id: other, manager: superior }, { _id: subordinate, manager: own }, { _id: grandchild, manager: subordinate }, { _id: superior }];
 let employeeReads = 0;
 const Employee = { find: () => ({ lean: async () => { employeeReads++; return employees; } }) };
-const access = load('utils/crm/accessControl.js', { Types, Property, Employee }, ['buildPropertyAccessFilter', 'combineMongoFilters', 'canManageProperty', 'getEmployeeScopeIds']);
-const visibility = load('utils/crm/propertyVisibility.js', { Types, ...access }, ['canViewPropertyOwnerContacts', 'serializePropertyForUser', 'buildPropertyOwnerContactFilter', 'restrictPropertyOwnerContacts', 'redactPropertyOwnerContactText', 'withPropertyOwnerContactScope']);
+const intakeRules = load('utils/crm/parsingIdentity.mjs', {}, ['ownsParsingIntake', 'hasActiveIntake', 'identityId']);
+const access = load('utils/crm/accessControl.js', { Types, Property, Employee, ...intakeRules }, ['buildPropertyAccessFilter', 'combineMongoFilters', 'canManageProperty', 'getEmployeeScopeIds']);
+const visibility = load('utils/crm/propertyVisibility.js', { Types, ...access, ...intakeRules }, ['canViewPropertyOwnerContacts', 'serializePropertyForUser', 'buildPropertyOwnerContactFilter', 'restrictPropertyOwnerContacts', 'redactPropertyOwnerContactText', 'withPropertyOwnerContactScope']);
 let actor = { employeeId: own, userId: own, role: 'realtor' };
 const dependencies = {
-   Types, Property, Employee, ...access, ...visibility,
+   Types, Property, Employee, ...access, ...visibility, ...intakeRules,
    connectDB: async () => {}, getSessionUser: async () => actor,
    OperationEvent: { aggregate: async () => [], find: filter => query([{ _id: new Types.ObjectId(), property: rows[1]._id, type: 'review', review: { note: 'owner@example.test' }, occurredAt: new Date() }], filter) },
    FinanceEvent: { aggregate: async () => [], distinct: async () => [] },

@@ -19,6 +19,7 @@ import ImageLightbox from '@/crm_components/ImageLightbox';
 import { CallWorkflowBar } from './CallCenterWorkspace';
 import { getPhoneValidation } from '@/utils/crm/phone';
 import { getParsingMarketState } from '@/utils/crm/parsingMarket';
+import { parsingDisplayStage } from '@/utils/crm/parsingIdentity.mjs';
 
 function formatMoney(value, currency = 'USD') {
    if (!value && value !== 0) return '-';
@@ -324,6 +325,7 @@ function SourceButton({ item, theme }) {
 
 function getPhoneCount(item) {
    const raw =
+      item?.phoneIntel?.parsingCount ??
       item?.phoneIntel?.total ??
       item?.phoneCount ??
       item?.phoneHits ??
@@ -376,6 +378,7 @@ export const STAGE_META = {
    base: { label: 'БАЗА', compact: 'БАЗА', color: '#22c55e' },
    inspection_ready: { label: 'Чекає огляд', compact: 'Чекає огляд', color: '#f59e0b' },
    inspection_reserved: { label: 'Їде на огляд', compact: 'Їде на огляд', color: '#22d3ee' },
+   inspected: { label: 'Оглянутий · Вільний', compact: 'Оглянутий', color: '#a78bfa' },
    objects: { label: 'Обʼєкти', compact: 'Обʼєкти', color: '#14b8a6' },
    duplicate: { label: 'Дубль', compact: 'Дубль', color: '#94a3b8' },
    fake: { label: 'Фейк', compact: 'Фейк', color: '#ef4444' },
@@ -401,32 +404,13 @@ function formatReservationCountdown(item, now) {
    return [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':');
 }
 
-export function getParsingStageKey(item, now = Date.now()) {
-   const market = getParsingMarketState(item);
-   if (market) return market.group;
-   if (isInspectionReservationActive(item, now)) return 'inspection_reserved';
-
-   const sourceStage = item?.stage || 'raw';
-   if (sourceStage === 'qualified') {
-      return item?.callCenter?.inspectionLoyalty === 'yes' ? 'inspection_ready' : 'base';
-   }
-
-   if (sourceStage === 'moved') {
-      const crmStage = item?.propertyId?.crmStage || '';
-      if (['rs', 'ds', 'zs'].includes(crmStage)) return 'objects';
-      if (crmStage === 'inspection' || item?.callCenter?.inspectionLoyalty === 'yes') return 'inspection_ready';
-      return 'base';
-   }
-
-   if (sourceStage === 'processing' || sourceStage === 'called') return 'raw';
-   if (sourceStage === 'rejected') return 'fake';
-   return sourceStage;
-}
+export function getParsingStageKey(item, now = Date.now()) { return parsingDisplayStage(item, now); }
 
 export function getParsingStageMeta(item, now = Date.now()) {
    const stage = getParsingStageKey(item, now);
    const meta = STAGE_META[stage] || STAGE_META.raw;
    const market = getParsingMarketState(item);
+   if (stage === 'objects') return { ...meta, label: `${(item.propertyId?.crmStage || 'РС').toUpperCase()} · В роботі`, compact: (item.propertyId?.crmStage || 'РС').toUpperCase() };
    return market ? { ...meta, label: market.label, compact: market.label } : meta;
 }
 
@@ -479,10 +463,11 @@ function CommunicationClock({ item, theme, onClick }) {
    );
 }
 
-function ContactCell({ item, theme }) {
+function ContactCell({ item, theme, onPhoneFilter, activePhone }) {
    const count = getPhoneCount(item);
    const kind = getContactKind(item);
    const phone = getPhoneValidation(item?.phone);
+   const active = activePhone === phone.normalized;
 
    return (
       <Stack spacing={0.15} sx={{ minWidth: 0, display: { xs: 'none', lg: 'flex' } }}>
@@ -494,12 +479,17 @@ function ContactCell({ item, theme }) {
             </Tooltip>
 
             {!!count && phone.isValid && (
-               <Tooltip title="Скільки разів номер зустрічається в базі">
+               <Tooltip title={active ? 'Зняти фільтр за цим номером' : `Показати оголошення з цим номером у парсингу: ${count}`}>
                   <Box
-                     component="span"
+                     component="button"
+                     type="button"
+                     aria-label={`${active ? 'Зняти фільтр' : 'Показати оголошення'} за номером ${phone.normalized}`}
+                     aria-pressed={active}
+                     onClick={event => { event.stopPropagation(); onPhoneFilter?.(phone.normalized); }}
                      sx={{
                         minWidth: 17,
-                        height: 17,
+                        height: 20,
+                        py: 0,
                         px: 0.45,
                         borderRadius: 1,
                         color: count > 2 ? '#ef4444' : '#8b5cf6',
@@ -507,8 +497,12 @@ function ContactCell({ item, theme }) {
                         border: `1px solid ${count > 2 ? 'rgba(239,68,68,0.38)' : 'rgba(139,92,246,0.35)'}`,
                         fontSize: 10,
                         fontWeight: 950,
-                        lineHeight: '15px',
+                        lineHeight: '18px',
                         textAlign: 'center',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        boxShadow: active ? `0 0 0 2px ${theme.accent}` : 'none',
+                        '&:hover, &:focus-visible': { outline: `2px solid ${theme.accent}`, outlineOffset: 2 },
                      }}
                   >
                      {count}
@@ -529,7 +523,7 @@ function ContactCell({ item, theme }) {
    );
 }
 
-export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatus, onHistory, onQuickCommunication, onEdit, onDelete, canDelete, canManageReservation = false, now = Date.now(), workspace }) {
+export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatus, onHistory, onQuickCommunication, onPhoneFilter, activePhone, onEdit, onDelete, canDelete, canManageReservation = false, now = Date.now(), workspace }) {
    if (item?.sourceStatus === 'unknown') {
       item = { ...item, sourceStatus: 'не перевірено' };
    }
@@ -563,6 +557,7 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
 
    return (
       <Box
+         data-parsing-id={String(item._id)}
          sx={{
             minHeight: 66,
             px: 1.05,
@@ -655,7 +650,7 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
             )}
          </Stack>
 
-         <ContactCell item={item} theme={theme} />
+         <ContactCell item={item} theme={theme} onPhoneFilter={onPhoneFilter} activePhone={activePhone} />
 
          <Stack spacing={0.1} sx={{ minWidth: 0, display: { xs: 'none', lg: 'flex' } }}>
             <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{buildDateTooltip(item)}</span>}>
@@ -921,6 +916,9 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
 
                   <Stack spacing={0.95} minWidth={0}>
                      <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
+                        {item.duplicateOf && <Chip size="small" label={`Еталон: ${item.duplicateOf.title || 'оголошення'}${item.duplicateOf.propertyId?.crmStage ? ' · ' + item.duplicateOf.propertyId.crmStage.toUpperCase() : ''}`} />}
+                        {item.inspectionReview?.result && <Chip size="small" label={`${({ taken: 'Взято в роботу', not_taken: 'Оглянутий — не взято', not_held: 'Огляд не відбувся' })[item.inspectionReview.result]} · ${item.inspectionReview.employeeName || ''}`} />}
+                        {item.propertyId?.assignee?.name && <Chip size="small" label={`Відповідальний: ${item.propertyId.assignee.name}`} />}
                         <Chip size="small" label={`Сайт: ${getOriginalSiteName(item) || getSourceLabel(getSourceFromUrl(item?.sourceUrl)) || '-'}`} />
                         <Chip size="small" label={`ID на сайті: ${getSourceExternalId(item) || '-'}`} />
                         <Chip size="small" label={`ID парсингу: ${item._id}`} sx={{ userSelect: 'text' }} />
@@ -1006,7 +1004,7 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
 
                      <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
                         <Tooltip title={phoneValidation.error}>
-                           <Chip size="small" color={phoneValidation.isValid ? 'default' : 'error'} variant={phoneValidation.isValid ? 'filled' : 'outlined'} label={item?.phone ? `Телефон: ${phoneValidation.isValid ? phoneValidation.normalized : item.phone}` : 'Телефон відсутній'} />
+                           <Chip size="small" color={phoneValidation.isValid ? 'default' : 'error'} variant={phoneValidation.isValid ? 'filled' : 'outlined'} onClick={phoneValidation.isValid && getPhoneCount(item) > 1 ? () => onPhoneFilter?.(phoneValidation.normalized) : undefined} aria-pressed={activePhone === phoneValidation.normalized} label={item?.phone ? `Телефон: ${phoneValidation.isValid ? phoneValidation.normalized : item.phone}${phoneValidation.isValid && getPhoneCount(item) > 1 ? ` · ${getPhoneCount(item)} огол.` : ''}` : 'Телефон відсутній'} />
                         </Tooltip>
                         <Chip size="small" label={item?.leadname ? `Контакт: ${item.leadname}` : 'Контакт -'} />
                         <Chip size="small" label={item?.rooms ? `${item.rooms} кім.` : 'Кімнати -'} />
