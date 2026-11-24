@@ -1,4 +1,4 @@
-export const CALL_CENTER_ROLES = ['owner', 'admin', 'manager', 'callcenter', 'realtor'];
+export const CALL_CENTER_ROLES = ['owner', 'admin', 'manager', 'callcenter', 'realtor', 'trainee'];
 export const CALL_OUTCOMES = {
    reached: 'Поговорили',
    no_answer: 'Недодзвін',

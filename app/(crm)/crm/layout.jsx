@@ -27,6 +27,7 @@ function CRMAuthWrapper({ children }) {
       }
       if (status === 'authenticated') {
          const role = session?.user?.role || 'viewer';
+         if (role === 'trainee' && pathname !== '/crm/call-center') router.replace('/crm/call-center');
          if (role === 'marketing' && !pathname?.startsWith('/crm/advertising')) {
             router.replace('/crm/advertising');
          }
@@ -47,6 +48,7 @@ function CRMAuthWrapper({ children }) {
    if (status === 'unauthenticated') return null;
 
    const role = session?.user?.role || 'viewer';
+   if (role === 'trainee' && pathname !== '/crm/call-center') return null;
    if (role === 'marketing' && !pathname?.startsWith('/crm/advertising')) return null;
    if (role === 'callcenter' && pathname?.startsWith('/crm/advertising')) return null;
    if (role === 'callcenter' && pathname === '/crm') return null;

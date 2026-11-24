@@ -16,6 +16,8 @@ import { buildPropertyAccessFilter, combineMongoFilters } from '@/utils/crm/acce
 import { canViewPropertyOwnerContacts, redactPropertyOwnerContactText, withPropertyOwnerContactScope } from '@/utils/crm/propertyVisibility';
 import { communicationCallOutcome } from '@/utils/crm/communicationOutcome.mjs';
 import { parsingCommunicationScope } from '@/utils/crm/communicationScope';
+import { canAccessRequestedLead, isTrainee, requestContext } from '@/utils/crm/callRequests.mjs';
+import { processCallRequests } from '@/utils/crm/callRequestProcessing';
 
 void Employee;
 void OperationEvent;
@@ -44,9 +46,12 @@ function pick(value, options, fallback) {
 
 function mapCommunication(item) {
    if (!item) return item;
+   const meta = { ...item.meta, callCenter: { ...item.meta?.callCenter } };
+   delete meta.callCenter.requestContext;
 
    return {
       ...item,
+      meta,
       _id: item._id?.toString?.() || item._id,
       entityId: item.entityId?.toString?.() || item.entityId,
       operationEvent: item.operationEvent?._id
@@ -77,6 +82,11 @@ export const GET = async (req) => {
 
       if (!Types.ObjectId.isValid(entityId)) {
          return Response.json({ error: 'invalid entityId' }, { status: 400 });
+      }
+      const actor = getCallActor(sessionUser);
+      if (isTrainee(actor)) {
+         const target = entityType === 'leadProperty' ? await LeadProperty.findById(entityId).select('callRequests').lean() : null;
+         if (!target || !canAccessRequestedLead(target, actor) || sp.get('scope') === 'object') return Response.json({ error: 'Оголошення не знайдено.' }, { status: 404 });
       }
 
       let property = null;
@@ -117,6 +127,8 @@ export const POST = async (request) => {
       await connectDB();
 
       const sessionUser = await getSessionUser().catch(() => null);
+      if (!sessionUser?.user) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
+      const actor = getCallActor(sessionUser);
       const body = await request.json();
       const entityType = pick(body?.entityType, COMMUNICATION_ENTITY_TYPES, '');
       const entityId = objectIdOrNull(body?.entityId);
@@ -124,8 +136,11 @@ export const POST = async (request) => {
       if (!entityType || !entityId) {
          return Response.json({ error: 'entityType and entityId required' }, { status: 400 });
       }
+      let target = null;
+      if (isTrainee(actor) && entityType !== 'leadProperty') return Response.json({ error: 'Недостатньо прав.' }, { status: 403 });
       if (entityType === 'leadProperty') {
-         const target = await LeadProperty.findById(entityId).select('callQueue').lean();
+         target = await LeadProperty.findById(entityId).select('callQueue callRequests').lean();
+         if (!target || !canAccessRequestedLead(target, actor)) return Response.json({ error: 'Оголошення не знайдено.' }, { status: 404 });
          if (callClaimConflict(target, getCallActor(sessionUser).key)) {
             return Response.json({ error: 'Оголошення вже обробляє інший працівник.' }, { status: 409 });
          }
@@ -133,20 +148,30 @@ export const POST = async (request) => {
 
       const sessionEmployeeId = objectIdOrNull(sessionUser?.employeeId);
       const meta = body?.meta && typeof body.meta === 'object' ? { ...body.meta } : {};
+      // Keep technical call notes, but never accept identity, deduplication keys
+      // or request snapshots from the browser.
+      meta.callCenter = { ...(meta.callCenter || {}) };
+      for (const key of ['requestId', 'actorKey', 'actorName', 'requestContext']) delete meta.callCenter[key];
+      if (!['reached', 'callback', 'no_answer', 'busy', 'wrong_number'].includes(meta.callCenter.outcome)) delete meta.callCenter.outcome;
+      const happenedAt = parseDate(body?.happenedAt) || new Date();
+      if (+happenedAt > Date.now() + 5 * 60000) return Response.json({ error: 'Некоректний час комунікації.' }, { status: 400 });
       const outcome = communicationCallOutcome({ type: body?.type, text: body?.text, meta });
-      if (outcome) meta.callCenter = { ...(meta.callCenter || {}), outcome };
+      meta.callCenter = { ...meta.callCenter, outcome, actorKey: actor.key, actorName: actor.name,
+         requestContext: target ? requestContext(target, actor, happenedAt, body.requestDecision) : [],
+      };
       const item = await Communication.create({
          entityType,
          entityId,
          type: pick(body?.type, COMMUNICATION_TYPES, 'note'),
          tone: pick(body?.tone, COMMUNICATION_TONES, 'info'),
-         happenedAt: parseDate(body?.happenedAt) || new Date(),
+         happenedAt,
          text: String(body?.text || '').trim(),
          responsibleEmployee: objectIdOrNull(body?.responsibleEmployee) || sessionEmployeeId,
-         createdByEmployee: objectIdOrNull(body?.createdByEmployee) || sessionEmployeeId,
+         createdByEmployee: sessionEmployeeId,
          operationEvent: objectIdOrNull(body?.operationEvent),
          meta,
       });
+      await processCallRequests(item);
       await logActivity({
          entityType: 'communication',
          entityId: item._id,

@@ -1,6 +1,7 @@
 import connectDB from '@/config/database';
 import LeadProperty from '@/models/LeadProperty';
 import { getPhoneValidation } from '@/utils/crm/phone';
+import { hasActiveIntake, parsingDisplayStage } from '@/utils/crm/parsingIdentity.mjs';
 
 const CORS_HEADERS = {
    'Access-Control-Allow-Origin': '*',
@@ -296,6 +297,16 @@ function isSameIdentity(existing, doc) {
    return false;
 }
 
+function canRefreshExisting(existing, now = Date.now()) {
+   // "Нові" also includes legacy processing/called stages. Work on a linked
+   // object, a verified address or an active form must never be replaced by a scan.
+   return parsingDisplayStage(existing, now) === 'raw'
+      && !existing.propertyId && !existing.duplicatePropertyId
+      && !clean(existing.callCenter?.verifiedAddressText)
+      && !hasActiveIntake(existing, now)
+      && !(existing.callQueue?.ownerKey && new Date(existing.callQueue.expiresAt || 0).getTime() > now);
+}
+
 function buildExistingUpdate(existing, doc) {
    const existingSiteId = clean(existing.attrs?.reamak?.siteId);
    const nextSiteId = clean(doc.attrs?.reamak?.siteId);
@@ -397,19 +408,28 @@ async function importOne(input, options) {
    }
 
    const candidates = query
-      ? await LeadProperty.find(query).select('_id source sourceId sourceUrl sourceCheckedAt reamakId title cost currency phone images attrs priceHistory').limit(10).lean()
+      ? await LeadProperty.find(query).select('_id source sourceId sourceUrl sourceCheckedAt reamakId title cost currency phone images attrs priceHistory updatedAt stage duplicateOf propertyId duplicatePropertyId inspectionReservation inspectedAt inspectionReview parsingIntake callCenter callQueue').limit(10).lean()
       : [];
    const existing = candidates.find((item) => isSameIdentity(item, doc)) || null;
 
    if (existing) {
-      if (options.updateExisting) {
-         await LeadProperty.updateOne({ _id: existing._id }, buildExistingUpdate(existing, doc));
+      const protectedFromImport = !canRefreshExisting(existing);
+      let updated = false;
+      if (options.updateExisting && !protectedFromImport) {
+         // A realtor may save or claim the record after this import reads it.
+         // Skip that stale import instead of overwriting the newer CRM data.
+         const result = await LeadProperty.updateOne({
+            _id: existing._id, stage: existing.stage ?? null, updatedAt: existing.updatedAt ?? null,
+         }, buildExistingUpdate(existing, doc));
+         updated = result.matchedCount > 0;
       }
 
       return {
          ok: true,
          created: false,
          duplicate: true,
+         updated,
+         protectedFromImport,
          item: existing,
       };
    }

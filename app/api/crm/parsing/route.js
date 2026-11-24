@@ -16,6 +16,8 @@ import { parsingStageExpression } from '@/utils/crm/parsingIdentity.mjs';
 import { parsingCandidateForUser } from '@/utils/crm/parsingObjects';
 import { withPropertyOwnerContactScope } from '@/utils/crm/propertyVisibility';
 import { communicationCallOutcomeExpression, retryCallQueueStages } from '@/utils/crm/communicationOutcome.mjs';
+import { assignedRequestFilter, availableRequestFilter, isTrainee, requestOrderStage, requestedLeadView } from '@/utils/crm/callRequests.mjs';
+import { requestCommunicationPopulation } from '@/utils/crm/callRequestProcessing';
 
 function parseNumber(value) {
    if (value === undefined || value === null || value === '') return undefined;
@@ -444,6 +446,9 @@ function applyQualityFilter(filter, value) {
 
 export const GET = async (req) => {
    try {
+      const sessionUser = await getSessionUser();
+      if (!sessionUser?.user) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
+      const queueActor = getCallActor(sessionUser);
       await connectDB();
 
       const sp = req.nextUrl.searchParams;
@@ -464,7 +469,11 @@ export const GET = async (req) => {
 
       const filter = {};
       const callQueue = sp.get('callQueue') || '';
-      const queueActor = callQueue ? getCallActor(await getSessionUser()) : null;
+      if (isTrainee(queueActor)) {
+         if (sp.get('catalog')) return Response.json({ error: 'Недостатньо прав.' }, { status: 403 });
+         if (['generalRequests', 'myRequests'].includes(callQueue)) return Response.json({ error: 'Стажеру доступні лише призначені запити.' }, { status: 403 });
+         addAndFilter(filter, assignedRequestFilter(queueActor));
+      }
       if (callQueue && !queueActor?.key) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
       const queueNow = new Date();
       if (callQueue === 'new') addAndFilter(filter, getNewCallQueueFilter());
@@ -472,7 +481,10 @@ export const GET = async (req) => {
       if (callQueue === 'mine') addAndFilter(filter, { 'callQueue.ownerKey': queueActor.key, 'callQueue.expiresAt': { $gt: queueNow } });
       if (callQueue === 'callbacks') addAndFilter(filter, { 'callQueue.callbackOwnerKey': queueActor.key, 'callQueue.nextContactAt': { $ne: null } });
       if (callQueue === 'overdue') addAndFilter(filter, { 'callQueue.callbackOwnerKey': queueActor.key, 'callQueue.nextContactAt': { $lte: queueNow, $ne: null } });
-      if (callQueue === 'requests') addAndFilter(filter, { callRequests: { $elemMatch: { resolvedAt: null } } });
+      if (callQueue === 'requests') addAndFilter(filter, availableRequestFilter(queueActor));
+      if (callQueue === 'assignedRequests') addAndFilter(filter, { callRequests: { $elemMatch: { resolvedAt: null, assignedToKey: queueActor.key } } });
+      if (callQueue === 'completedRequests') addAndFilter(filter, { callRequests: { $elemMatch: { resolvedAt: { $ne: null }, assignedToKey: queueActor.key } } });
+      if (callQueue === 'generalRequests') addAndFilter(filter, { callRequests: { $elemMatch: { resolvedAt: null, assignedToKey: { $in: ['', null] } } } });
       if (callQueue === 'myRequests') addAndFilter(filter, { callRequests: { $elemMatch: { requestedByKey: queueActor.key } } });
       const now = new Date();
       if (phoneFilter) {
@@ -547,21 +559,26 @@ export const GET = async (req) => {
       const catalogBase = sp.get('catalog') === 'base';
       if (catalogBase) addAndFilter(filter, { duplicateOf: null, baseRemovedAt: null, stage: { $in: ['qualified', 'moved'] } });
       const sorting = catalogBase ? { updatedAt: -1, _id: -1 } : callQueue === 'callbacks' || callQueue === 'overdue' ? { 'callQueue.nextContactAt': 1, _id: 1 } : callQueue === 'requests' ? { callPriorityRank: -1, importedAt: -1, _id: -1 } : { importedAt: -1, _id: -1 };
+      const prioritizeRequests = !catalogBase && (sp.get('callCenter') === '1' || isTrainee(queueActor) || ['requests', 'assignedRequests', 'generalRequests'].includes(callQueue));
+      const orderedSort = prioritizeRequests ? { requestOrder: -1, callPriorityRank: -1, ...sorting } : sorting;
       async function pageRows() {
-         if ((!stage || stage === 'all') && !catalogBase && callQueue !== 'retry') {
+         if ((!stage || stage === 'all') && !catalogBase && callQueue !== 'retry' && !prioritizeRequests) {
             const [total, items] = await Promise.all([LeadProperty.countDocuments(filter), LeadProperty.find(filter).select('-parsingIntake').sort(sorting).skip(skip).limit(pageSize).lean()]);
             return { total, items };
          }
-         const pipeline = [{ $match: filter }, ...(callQueue === 'retry' ? retryCallQueueStages(Communication.collection.name) : []), parsingPropertyLookup(), { $set: { displayStage: parsingStageExpression(now) } }];
+         const pipeline = [{ $match: filter }, ...(callQueue === 'retry' ? retryCallQueueStages(Communication.collection.name) : [])];
+         if (catalogBase || (stage && stage !== 'all')) pipeline.push(parsingPropertyLookup(), { $set: { displayStage: parsingStageExpression(now) } });
          if (catalogBase) pipeline.push({ $match: { displayStage: { $ne: 'objects' }, 'linked.crmStage': { $nin: ['rs', 'ds', 'zs'] } } });
          if (stage && stage !== 'all') pipeline.push({ $match: { displayStage: stage } });
-         pipeline.push({ $facet: { items: [{ $sort: sorting }, { $skip: skip }, { $limit: pageSize }, { $unset: ['linked', 'parsingIntake'] }], count: [{ $count: 'total' }] } });
+         if (prioritizeRequests) pipeline.push(requestOrderStage(queueActor));
+         pipeline.push({ $facet: { items: [{ $sort: orderedSort }, { $skip: skip }, { $limit: pageSize }, { $unset: ['linked', 'parsingIntake', 'requestOrder'] }], count: [{ $count: 'total' }] } });
          const [result] = await LeadProperty.aggregate(pipeline);
          return { items: result?.items || [], total: result?.count[0]?.total || 0 };
       }
-      const [rows, stats, sources] = await Promise.all([pageRows(), getParsingStats(filter, now, { retryOnly: callQueue === 'retry' }), LeadProperty.distinct('source')]);
+      const [rows, stats, sources] = await Promise.all([pageRows(), getParsingStats(filter, now, { retryOnly: callQueue === 'retry' }), LeadProperty.distinct('source', isTrainee(queueActor) ? assignedRequestFilter(queueActor) : {})]);
       const total = rows.total;
       const rawItems = await LeadProperty.populate(rows.items, [
+         ...requestCommunicationPopulation,
          { path: 'assignedToEmployee', select: 'name fullName surname role' },
          { path: 'propertyId', select: 'title actualityGroup actualityStatus actualityNote crmStage assignee inspectedAt createdByEmployee owner', populate: { path: 'assignee', select: 'name fullName surname' } },
          { path: 'inspectionReservation.reservedByEmployee', select: 'name fullName surname role color avatarUrl' },
@@ -569,8 +586,8 @@ export const GET = async (req) => {
          { path: 'duplicatePropertyId', select: 'title location_text crmStage actualityGroup' },
       ]);
 
-      const phoneIntelMap = await buildPhoneIntelMap(rawItems);
-      const itemsWithPhoneIntel = attachPhoneIntel(rawItems, phoneIntelMap);
+      const phoneIntelMap = isTrainee(queueActor) ? null : await buildPhoneIntelMap(rawItems);
+      const itemsWithPhoneIntel = phoneIntelMap ? attachPhoneIntel(rawItems, phoneIntelMap) : rawItems;
       let items = await attachLastCommunications(itemsWithPhoneIntel);
       if (catalogBase) {
          const actor = await withPropertyOwnerContactScope(await getSessionUser());
@@ -580,7 +597,7 @@ export const GET = async (req) => {
          });
       }
 
-      return Response.json({ items, total, page, pageSize, sources, stats }, { status: 200 });
+      return Response.json({ items: items.map(item => requestedLeadView(item, queueActor)), total, page, pageSize, sources, stats }, { status: 200 });
    } catch (error) {
       console.error(error);
       return new Response('Error fetching parsed properties', { status: 500 });
@@ -592,6 +609,8 @@ export const POST = async (request) => {
       await connectDB();
 
       const sessionUser = await getSessionUser().catch(() => null);
+      if (!sessionUser?.user) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
+      if (isTrainee(sessionUser)) return Response.json({ error: 'Недостатньо прав.' }, { status: 403 });
       const contentType = request.headers.get('content-type') || '';
 
       if (contentType.includes('multipart/form-data')) {

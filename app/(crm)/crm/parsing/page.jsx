@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import {
    Alert,
    Box,
@@ -44,10 +45,12 @@ import CommunicationTimeline from '@/crm_components/communications/Communication
 import ParsingRowCard, { getParsingStageKey, getParsingStageMeta, getSourceExternalId, STAGE_META } from './ParsingRowCard';
 import ParsingStatusDialog, { buildInitialStatusForm } from './ParsingStatusDialog';
 import { CallCenterOverview, CallWorkflowDialogs, useCallCenter } from './CallCenterWorkspace';
-import { callClaimConflict } from '@/utils/crm/callCenter';
+import { callClaimConflict, getCallActor } from '@/utils/crm/callCenter';
 import { getPhoneValidation } from '@/utils/crm/phone';
 import ParsingObjectDialog from '@/crm_components/ParsingObjectDialog';
 import { mergeCommunicationHistory } from '@/utils/crm/communicationOutcome.mjs';
+import CallRequestContext from './CallRequestContext';
+import { toDatetimeLocal } from '@/crm_components/communications/communicationMeta';
 
 const DEMO_ITEMS = [
    {
@@ -538,13 +541,14 @@ async function readParsingResponse(response, fallback) {
 
 export default function ParsingPage({ callCenterMode = false }) {
    const { theme, mode } = useCRMTheme();
+   const { data: session } = useSession();
    const fieldSx = getFieldSx(theme, mode);
 
    const [q, setQ] = useState('');
    const [phoneFilter, setPhoneFilter] = useState('');
    const filtersBeforePhone = useRef(null);
-   const [stage, setStage] = useState(callCenterMode ? 'raw' : 'all');
-   const [callQueue, setCallQueue] = useState(callCenterMode ? 'new' : 'all');
+   const [stage, setStage] = useState('all');
+   const [callQueue, setCallQueue] = useState('all');
    const [page, setPage] = useState(1);
    const [total, setTotal] = useState(0);
    const [serverStats, setServerStats] = useState(null);
@@ -617,6 +621,7 @@ export default function ParsingPage({ callCenterMode = false }) {
          if (qualityFilters.length) params.set('qualityFilters', qualityFilters.join(','));
          params.set('page', String(page));
          if (callQueue !== 'all') params.set('callQueue', callQueue);
+         if (callCenterMode) params.set('callCenter', '1');
 
          const res = await fetch(`/api/crm/parsing?${params.toString()}`, { cache: 'no-store' });
          const data = await readParsingResponse(res, 'Не вдалося завантажити парсинг');
@@ -634,7 +639,8 @@ export default function ParsingPage({ callCenterMode = false }) {
       }
    };
 
-   const workspace = useCallCenter({ overview: callCenterMode, onChange: () => load({ silent: true }) });
+   const workspace = useCallCenter({ overview: callCenterMode, initialActor: session?.user ? getCallActor({ user: session.user, employeeId: session.user.employeeId, userId: session.user.id, role: session.user.role }) : null, onChange: () => load({ silent: true }) });
+   const traineeMode = session?.user?.role === 'trainee' || currentUser?.role === 'trainee' || workspace.actor?.role === 'trainee';
    const togglePhoneFilter = value => {
       const phone = getPhoneValidation(value);
       if (!phone.isValid) return;
@@ -801,6 +807,7 @@ export default function ParsingPage({ callCenterMode = false }) {
             tone: communication?.tone || 'info',
             happenedAt: communication?.happenedAt ? new Date(communication.happenedAt).toISOString() : new Date().toISOString(),
             text: communication?.text || '',
+            requestDecision: communication?.requestDecision || 'complete',
             meta,
          }),
       });
@@ -813,13 +820,13 @@ export default function ParsingPage({ callCenterMode = false }) {
 
    const openHistory = async (item) => {
       setHistoryItem(item);
-      setCommunicationForm(EMPTY_COMMUNICATION_FORM);
+      setCommunicationForm({ ...EMPTY_COMMUNICATION_FORM, happenedAt: toDatetimeLocal(), requestDecision: 'complete' });
       await loadCommunications(item);
    };
 
    const openQuickCommunication = (item) => {
       setCommunicationTarget(item);
-      setCommunicationForm(EMPTY_COMMUNICATION_FORM);
+      setCommunicationForm({ ...EMPTY_COMMUNICATION_FORM, happenedAt: toDatetimeLocal(), requestDecision: 'complete' });
       setOpenCommunicationDialog(true);
    };
 
@@ -944,6 +951,7 @@ export default function ParsingPage({ callCenterMode = false }) {
                   happenedAt: happenedAt.toISOString(),
                   nextContactAt: nextContactAt?.toISOString() || null,
                   parsingStatus: noAnswer ? '' : status,
+                  requestDecision: statusForm.requestDecision,
                   retainClaim: !noAnswer,
                });
                statusSavedContact.current = result.communication;
@@ -1285,7 +1293,7 @@ export default function ParsingPage({ callCenterMode = false }) {
             sx={{ mb: 1.5 }}
          >
             <Typography variant="h5" fontWeight={950} sx={{ color: theme.text, whiteSpace: 'nowrap', mr: 0.5 }}>
-               {callCenterMode ? 'Черга продзвону' : 'Парсинг'}
+               {traineeMode ? 'Призначені мені запити' : callCenterMode ? 'Черга продзвону' : 'Парсинг'}
             </Typography>
 
             {!callCenterMode && <>
@@ -1336,7 +1344,7 @@ export default function ParsingPage({ callCenterMode = false }) {
 
             {['owner', 'admin', 'manager', 'realtor'].includes(workspace.actor?.role) && (
                <Button size="small" onClick={() => chooseQueue(callQueue === 'myRequests' ? 'all' : 'myRequests')} sx={{ color: callQueue === 'myRequests' ? '#60a5fa' : theme.textSoft, textTransform: 'none', border: `1px solid ${theme.border}`, borderRadius: 2 }}>
-                  Мої запити
+                  Створені мною
                </Button>
             )}
 
@@ -1352,7 +1360,7 @@ export default function ParsingPage({ callCenterMode = false }) {
             />
 
             <Stack direction="row" spacing={0.45} flexWrap="wrap" useFlexGap>
-               {STAGE_OPTIONS.filter(([value]) => value !== 'all').map(([value, label]) => (
+               {!traineeMode && STAGE_OPTIONS.filter(([value]) => value !== 'all').map(([value, label]) => (
                   <Button
                      key={value}
                      onClick={() => setStage(value)}
@@ -1471,8 +1479,8 @@ export default function ParsingPage({ callCenterMode = false }) {
                      setContactKind('all');
                      setQualityFilters([]);
                      setShowAdvancedFilters(false);
-                     setCallQueue(callCenterMode ? 'new' : 'all');
-                     setStage(callCenterMode ? 'raw' : 'all');
+                     setCallQueue('all');
+                     setStage('all');
                      setPage(1);
                   }}
                   sx={{ width: 38, height: 38, color: theme.text, border: `1px solid ${theme.border}` }}
@@ -1718,7 +1726,7 @@ export default function ParsingPage({ callCenterMode = false }) {
                   onQuickCommunication={openQuickCommunication}
                   onPhoneFilter={togglePhoneFilter}
                   activePhone={phoneFilter}
-                  onEdit={openEdit}
+                  onEdit={traineeMode ? undefined : openEdit}
                    onDelete={setDeleteItem}
                    canDelete={canDeleteParsing}
                    canManageReservation={
@@ -2551,6 +2559,7 @@ export default function ParsingPage({ callCenterMode = false }) {
                 setStatusItem(null); setStatusForm(null);
              } : undefined}
              form={statusForm}
+             actor={workspace.actor}
              onChange={setStatusForm}
              onClose={() => {
                 if (savingStatus || reservingInspection) return;
@@ -2609,7 +2618,8 @@ export default function ParsingPage({ callCenterMode = false }) {
                      items={communications}
                      loading={communicationsLoading}
                      onAdd={() => {
-                        setCommunicationForm(EMPTY_COMMUNICATION_FORM);
+                        setCommunicationTarget(historyItem);
+                        setCommunicationForm({ ...EMPTY_COMMUNICATION_FORM, happenedAt: toDatetimeLocal(), requestDecision: 'complete' });
                         setOpenCommunicationDialog(true);
                      }}
                      theme={theme}
@@ -2631,7 +2641,9 @@ export default function ParsingPage({ callCenterMode = false }) {
             onSubmit={handleAddCommunication}
             theme={theme}
             mode={mode}
-         />
+         >
+            <CallRequestContext item={communicationTarget || historyItem || selected} actor={workspace.actor} decision={communicationForm.requestDecision || 'complete'} onChange={value => setCommunicationForm(previous => ({ ...previous, requestDecision: value }))} theme={theme} fieldSx={fieldSx} />
+         </CommunicationDialog>
 
          <Drawer
             anchor="right"

@@ -11,6 +11,7 @@ const phoneUtils = vm.runInNewContext(phoneSource+'\n({normalizePhone,getPhoneVa
 const phoneIndexSource=fs.readFileSync('utils/crm/phoneIndex.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export (function|const)/g,'$1');
 const phoneIndexUtils=vm.runInNewContext(phoneIndexSource+'\n({installPhoneIndex,ownerPhoneKeys});',{...phoneUtils});
 const uncachedQuery=(_key,_ttl,read)=>read();
+const requestUtils=vm.runInNewContext(fs.readFileSync('utils/crm/callRequests.mjs','utf8').replace(/export /g,'')+'\n({isTrainee,canAccessRequestedLead,requestedLeadView,assignedRequestFilter,availableRequestFilter});',{Date});
 const marketSource=fs.readFileSync('utils/crm/parsingMarket.js','utf8').replace(/export (function|const)/g,'$1');
 const marketUtils=vm.runInNewContext(marketSource+'\n({getParsingMarketState,buildParsingMarketPatch,parsingPropertySnapshot,PARSING_MARKET_REASONS});');
 
@@ -21,7 +22,7 @@ function submission(overrides = {}, options = {}) {
    const state = { actions: [], patches: [], calls: new Map(), notes: 0, closed: false, error: '', failures: options.patchFailures || 0, lostResponse: options.lostResponse || false };
    const item = { _id: '507f1f77bcf86cd799439011', stage: 'raw', callQueue: { ownerKey: 'alice' } };
    const form = { status: 'base', callOutcome: 'reached', submissionId: randomUUID(), nextContactAt: '', communication: { type: 'call', text: 'Owner confirmed', tone: 'important' }, callCenter: {}, ...overrides };
-   const context = vm.createContext({
+   const context = vm.createContext({...requestUtils,
       Date, console: { error() {} }, statusItem: item, statusForm: form,
       statusSavingRef: { current: false }, statusSavedContact: { current: null },
       workspace: { actor: { key: 'alice' }, notify() {}, async mutate(target, payload) {
@@ -163,7 +164,7 @@ async function testCounter() {
       throw new Error('Unknown counter expression');
    };
    const managerId = '507f1f77bcf86cd799439022';
-   const context = vm.createContext({ communicationCallOutcomeExpression, Types: { ObjectId: { isValid: value => /^[a-f0-9]{24}$/.test(value) } }, Employee: { find: filter => {
+   const context = vm.createContext({...requestUtils, communicationCallOutcomeExpression, Types: { ObjectId: { isValid: value => /^[a-f0-9]{24}$/.test(value) } }, Employee: { find: filter => {
       assert.deepEqual(Array.from(filter._id.$in), [managerId]);
       return { select: fields => { assert.equal(fields, 'name fullName surname'); return { lean: async () => [{ _id: managerId, fullName: 'QA Another Manager' }] }; } };
    } }, Communication: { aggregate: async pipeline => {
@@ -209,7 +210,7 @@ async function testNewQueue() {
    const addAndFilter = source.slice(source.indexOf('function addAndFilter('), source.indexOf('function buildSourceId('));
    const queueCode = source.slice(source.indexOf('      const filter = {};'), source.indexOf('      const now = new Date();',source.indexOf('      const filter = {};')));
    const now = new Date();
-   const context = vm.createContext({Date,now,Response,sp:new URLSearchParams({callQueue:'new'}),getSessionUser:async()=>({user:{id:'alice'}})});
+   const context = vm.createContext({...requestUtils,Date,now,Response,queueActor:{key:'alice',role:'callcenter'},sp:new URLSearchParams({callQueue:'new'}),getSessionUser:async()=>({user:{id:'alice'}})});
    vm.runInContext(helper+'\n'+addAndFilter+'\nglobalThis.getFilter = async () => {\n'+queueCode+'\nreturn filter;};', context);
    const listFilter = await context.getFilter();
    const start = summary.indexOf('new: [{ $match: ') + 'new: [{ $match: '.length;
@@ -252,7 +253,7 @@ async function testExistingPropertyDecision() {
    const route = fs.readFileSync('app/api/crm/parsing/[id]/route.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export const /g,'const ');
    const item = { _id:'507f1f77bcf86cd799439011',stage:'moved',sourceId:'source:1',propertyId:'507f1f77bcf86cd799439012',callQueue:{ownerKey:'alice',expiresAt:new Date(Date.now()+60000)},async save(){} };
    const decisions = [];
-   const context = vm.createContext({ ...phoneUtils,...marketUtils,Date,Response,console,randomUUID,connectDB:async()=>{},
+   const context = vm.createContext({...requestUtils, ...phoneUtils,...marketUtils,Date,Response,console,randomUUID,connectDB:async()=>{},
       getSessionUser:async()=>({user:{id:'alice',name:'Alice'},userId:'alice',role:'callcenter'}),
       assertObjectActor:actor=>assert.equal(actor.role,'callcenter'),
       LeadProperty:{findById:()=>({then:resolve=>Promise.resolve(item).then(resolve),populate(){return this;},lean:async()=>item})},
@@ -272,14 +273,14 @@ async function testExistingPropertyDecision() {
 async function testContactTransfer() {
    const mongoose = require('mongoose');
    const modelSource = fs.readFileSync('models/LeadProperty.js','utf8').replace(/^import .*;\r?\n/gm,'').replace('export default LeadProperty;','globalThis.LeadProperty = LeadProperty;');
-   const modelContext = vm.createContext({...phoneIndexUtils,Schema:mongoose.Schema,model:mongoose.model,models:mongoose.models});
+   const modelContext = vm.createContext({...requestUtils,...phoneIndexUtils,Schema:mongoose.Schema,model:mongoose.model,models:mongoose.models});
    vm.runInContext(modelSource,modelContext);
    const item = modelContext.LeadProperty.hydrate({_id:new mongoose.Types.ObjectId(),stage:'raw',sourceId:'source:contact',phone:'old phone',location_text:'Приблизна адреса',callCenter:{verifiedAddressText:'Стара точна адреса'},attrs:{contactType:'unknown',sourceMarker:'keep'}});
    let savedContactType, transfers=0;
    item.save = async()=>{savedContactType=item.attrs.contactType;};
    const helper = fs.readFileSync('utils/crm/callCenter.js','utf8').replace(/export (const|function)/g,'$1');
    const route = fs.readFileSync('app/api/crm/parsing/[id]/route.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export const /g,'const ');
-   const context = vm.createContext({...phoneUtils,...marketUtils,Date,Response,console,randomUUID,connectDB:async()=>{},
+   const context = vm.createContext({...requestUtils,...phoneUtils,...marketUtils,Date,Response,console,randomUUID,connectDB:async()=>{},
       getSessionUser:async()=>({user:{id:'alice'},userId:'alice',role:'callcenter'}),assertObjectActor:()=>{},
       LeadProperty:{findById:()=>({then:resolve=>Promise.resolve(item).then(resolve),populate(){return this;},lean:async()=>item})},
       mutateParsingObject:async()=>{transfers++;assert.equal(item.phone,'0971234567');assert.equal(item.leadname,'Олена');assert.equal(savedContactType,'owner');assert.equal(item.callCenter.verifiedAddressText,undefined);return {ok:true};},
@@ -322,7 +323,7 @@ async function testInspectionReport() {
    const chain = value=>({sort(){return this;},limit(){return this;},select(){return this;},lean:async()=>value});
    const helper = fs.readFileSync('utils/crm/callCenter.js','utf8').replace(/export (const|function)/g,'$1');
    const route = fs.readFileSync('app/api/crm/call-center/route.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export (const|async function)/g,'$1');
-   const context = vm.createContext({ ...await import('../utils/crm/communicationOutcome.mjs'), Date:TestDate,Intl,Types,Response,console,cachedCRMQuery:uncachedQuery,connectDB:async()=>{},
+   const context = vm.createContext({...requestUtils, ...await import('../utils/crm/communicationOutcome.mjs'), Date:TestDate,Intl,Types,Response,console,cachedCRMQuery:uncachedQuery,connectDB:async()=>{},
       getSessionUser:async()=>({user:{id:'alice'},userId:'alice',role:'callcenter'}),
       LeadProperty:{collection:{name:'leadproperties'},findOne:()=>chain(null),aggregate:async()=>[{}]},
       Communication:{findOne:()=>chain(null),find:()=>chain([]),aggregate:async()=>[]},
@@ -365,6 +366,8 @@ async function testInterface() {
    const theme = { text: '#fff', textSoft: '#aaa', border: '#333', accent: '#80f', accentLight: '#a8f', hover: '#222', bgPanel: '#111' };
    const common = {
       '@/utils/crm/communicationOutcome.mjs': await import('../utils/crm/communicationOutcome.mjs'),
+      '@/utils/crm/callRequests.mjs': await import('../utils/crm/callRequests.mjs'),
+      '@/utils/crm/parsingCard.mjs': await import('../utils/crm/parsingCard.mjs'),
       '@mui/material': material,
       '@/utils/crm/phone': phoneUtils,
       '@/utils/crm/parsingMarket': marketUtils,
@@ -385,6 +388,7 @@ async function testInterface() {
       } });
       return module.exports;
    }
+   common['./CallRequestContext'] = await load('app/(crm)/crm/parsing/CallRequestContext.jsx');
    const status = await load('app/(crm)/crm/parsing/ParsingStatusDialog.jsx');
    let changedForm;
    const props = { open:true,item:{stage:'raw'},form:status.buildInitialStatusForm({stage:'raw'}),theme,mode:'dark',onChange:value=>{changedForm=value;} };
@@ -398,7 +402,7 @@ async function testInterface() {
    assert.equal(status.buildInitialStatusForm({location_text:'Адреса з парсингу'}).location_text,'Адреса з парсингу');
    assert.equal(status.buildInitialStatusForm({location_text:'Адреса з парсингу',callCenter:{verifiedAddressText:'Уточнена раніше адреса'}}).location_text,'Уточнена раніше адреса','Earlier verified addresses are preserved when opening the unified field');
    const editCode=pageSource.slice(pageSource.indexOf('function buildEditForm('),pageSource.indexOf('function getParsingRequestError('));
-   const editContext=vm.createContext({toDatetimeLocalInput:()=>''});
+   const editContext=vm.createContext({...requestUtils,toDatetimeLocalInput:()=>''});
    vm.runInContext(editCode,editContext);
    assert.equal(editContext.buildEditForm({location_text:'Єдина адреса'}).location_text,'Єдина адреса');
    assert.equal(editContext.buildEditForm({location_text:'Неточна',callCenter:{verifiedAddressText:'Раніше уточнена'}}).location_text,'Раніше уточнена');
@@ -435,6 +439,14 @@ async function testInterface() {
    assert.ok(!timelineHtml.includes('Відповідальний:'),'Communication manager is distinct from the assigned property realtor');
    const workspace = await load('app/(crm)/crm/parsing/CallCenterWorkspace.jsx',{'@/utils/crm/callCenter':helper});
    const row = await load('app/(crm)/crm/parsing/ParsingRowCard.jsx',{'./CallCenterWorkspace':workspace});
+   typography.length = 0;
+   renderToStaticMarkup(React.createElement(row.default, {item:{_id:'address-source',stage:'qualified',type_estate:'flat',type_deal:'sale',rooms:2,floor:5,floors:9,
+      title:'Рекламна назва квартири',location_text:'Львів, вул. Липинського, 17',location:{city:'Львів',street:'Стара',number:'99'}}}));
+   assert.equal(typography.find(props=>Object.hasOwn(props,'data-parsing-street')).children,'Липинського, 17','Row renders the saved address, not stale import fields');
+   assert.equal(typography.find(props=>Object.hasOwn(props,'data-parsing-address-context')).children,'Львів');
+   assert.equal(typography.find(props=>Object.hasOwn(props,'data-parsing-floor')).children,'5/9','Separate floor column does not repeat rooms');
+   assert.equal(typography.filter(props=>props.children==='Квартира, 2к').length,1);
+   assert.ok(typography.some(props=>props.children==='Продаж'));
    const phoneSelections = [];
    const phoneItem = { _id:'phone-source', stage:'qualified', phone:'+38 (097) 123-45-67', phoneIntel:{total:4,parsingCount:2} };
    renderToStaticMarkup(React.createElement(row.default,{item:phoneItem,onPhoneFilter:value=>phoneSelections.push(value)}));
@@ -462,9 +474,9 @@ async function testInterface() {
       assert.ok(tooltipHtml.includes(expected),'Hover tooltip displays the actual attempt date and time');
    }
    const entrypoints = buttons.filter(button => button.children === 'Нові' || button.children === 'Результат дзвінка');
-   assert.equal(entrypoints.length,2);
+   assert.equal(entrypoints.length,3);
    entrypoints.forEach(button=>button.onClick());
-   assert.equal(opens,2,'Status and call-result buttons use the same opening handler');
+   assert.equal(opens,3,'Desktop/mobile status and call-result buttons use the same opening handler');
    item.hasSuccessfulCall = true;
    item.missedCallCount = 4;
    iconButtons.length = 0;
@@ -491,7 +503,7 @@ async function testInterface() {
 function testPhoneFilterToggle() {
    const start = pageSource.indexOf('   const togglePhoneFilter = '), end = pageSource.indexOf('   const chooseQueue = ',start);
    const original = {q:'Street',stage:'base',source:'olx',callQueue:'retry',communicationFilter:'stale3',contactKind:'owner',qualityFilters:['photo']};
-   const context = vm.createContext({...original,phoneFilter:'',page:3,filtersBeforePhone:{current:null},getPhoneValidation:phoneUtils.getPhoneValidation});
+   const context = vm.createContext({...requestUtils,...original,phoneFilter:'',page:3,filtersBeforePhone:{current:null},getPhoneValidation:phoneUtils.getPhoneValidation});
    for (const key of [...Object.keys(original),'phoneFilter','page']) context['set'+key[0].toUpperCase()+key.slice(1)] = value=>{context[key]=value;};
    vm.runInContext(pageSource.slice(start,end)+'\nglobalThis.togglePhone = togglePhoneFilter;',context);
    context.togglePhone('+38 (097) 123-45-67');
@@ -517,7 +529,7 @@ async function testPhoneValidation() {
    const propertyRows=[{_id:'property',owners:[{phones:[variants[0]]}]}];
    const query=rows=>({select(){return this;},lean:async()=>rows});
    const source=fs.readFileSync('utils/crm/phoneIntel.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export \{ normalizePhone \} from .*;\r?\n/gm,'').replace(/export (async function|function)/g,'$1');
-   const context=vm.createContext({...phoneUtils,...phoneIndexUtils,cachedCRMQuery:uncachedQuery,LeadProperty:{find:()=>query(leadRows)},Property:{find:()=>query(propertyRows)}});
+   const context=vm.createContext({...requestUtils,...phoneUtils,...phoneIndexUtils,cachedCRMQuery:uncachedQuery,LeadProperty:{find:()=>query(leadRows)},Property:{find:()=>query(propertyRows)}});
    vm.runInContext(source,context);
    vm.runInContext('ensurePhoneIndexes = async()=>{}; getPhoneRevision = async()=>"test";',context);
    const map=await context.buildPhoneIntelMap(leadRows);
@@ -528,7 +540,7 @@ async function testPhoneValidation() {
    assert.equal(rows[4].phoneIntel,null);
    assert.ok((await context.getPhoneContactIds('owner')).includes('d'),'Manual contact classification remains available for filtering');
    const route=fs.readFileSync('app/api/crm/parsing/route.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export (const|async function)/g,'$1');
-   const apiContext=vm.createContext({...phoneUtils,randomUUID,Date});
+   const apiContext=vm.createContext({...requestUtils,...phoneUtils,randomUUID,Date});
    vm.runInContext(route,apiContext);
    const doc=apiContext.buildLeadPropertyData({sourceId:'test',phone:variants[2]});
    assert.equal(doc.phone,'0971234567');
@@ -537,12 +549,12 @@ async function testPhoneValidation() {
    assert.equal(invalidDoc.phone,'12345','Malformed source values remain visible for correction');
    assert.equal(invalidDoc.attrs.phoneNormalized,'');
    const reamak=fs.readFileSync('app/api/crm/integrations/reamak/import/route.js','utf8').replace(/^import[\s\S]*?;\r?\n/gm,'').replace(/export (async function|function|const)/g,'$1');
-   const reamakContext=vm.createContext({...phoneUtils,Date});
+   const reamakContext=vm.createContext({...requestUtils,...phoneUtils,Date});
    vm.runInContext(reamak,reamakContext);
    assert.equal(reamakContext.normalizeItem({sourceId:'test',phone:variants[4]}).phone,'0971234567');
    assert.equal(reamakContext.normalizeItem({sourceId:'test',phone:'12345'}).attrs.phoneNormalized,'');
    const dimria=fs.readFileSync('app/api/crm/integrations/dimria/import/route.js','utf8').replace(/^import[\s\S]*?;\r?\n/gm,'').replace(/export (async function|function|const)/g,'$1');
-   const dimriaContext=vm.createContext({...phoneUtils,Date,fetchDimriaAdvert:async id=>({phone:id}),mapDimriaAdvertToLeadProperty:value=>value});
+   const dimriaContext=vm.createContext({...requestUtils,...phoneUtils,Date,fetchDimriaAdvert:async id=>({phone:id}),mapDimriaAdvertToLeadProperty:value=>value});
    vm.runInContext(dimria,dimriaContext);
    const imported=await dimriaContext.fetchLeadItems([variants[2],'12345']);
    assert.equal(imported.errors.length,0);

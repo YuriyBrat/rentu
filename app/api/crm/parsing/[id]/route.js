@@ -9,6 +9,9 @@ import { randomUUID } from 'crypto';
 import { getCallActor, callClaimConflict } from '@/utils/crm/callCenter';
 import { getPhoneValidation } from '@/utils/crm/phone';
 import { mutateParsingObject, assertObjectActor } from '@/utils/crm/parsingObjects';
+import { canAccessRequestedLead, isTrainee, requestedLeadView } from '@/utils/crm/callRequests.mjs';
+import { requestCommunicationPopulation } from '@/utils/crm/callRequestProcessing';
+import { buildParsingMarketPatch } from '@/utils/crm/parsingMarket';
 
 const STAGES = ['raw', 'processing', 'called', 'qualified', 'duplicate', 'fake', 'rejected', 'moved'];
 const INSPECTION_RESERVATION_HOURS = 24;
@@ -185,9 +188,13 @@ function ensureSourceId(item) {
 
 export const GET = async (_request, { params }) => {
    try {
+      const sessionUser = await getSessionUser();
+      if (!sessionUser?.user) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
+      const actor = getCallActor(sessionUser);
       await connectDB();
 
       const item = await LeadProperty.findById(params.id)
+         .populate(requestCommunicationPopulation)
          .populate('assignedToEmployee', 'name fullName surname role')
          .populate({ path: 'propertyId', select: 'title actualityGroup actualityStatus actualityNote crmStage assignee inspectedAt', populate: { path: 'assignee', select: 'name fullName surname' } })
          .populate('inspectionReservation.reservedByEmployee', 'name fullName surname role color avatarUrl')
@@ -195,7 +202,8 @@ export const GET = async (_request, { params }) => {
          .populate('duplicatePropertyId', 'title location_text crmStage actualityGroup')
          .lean();
 
-      if (!item) return new Response('Parsed property not found', { status: 404 });
+      if (!item || !canAccessRequestedLead(item, actor)) return new Response('Parsed property not found', { status: 404 });
+      if (isTrainee(actor)) return Response.json({ item: requestedLeadView(item, actor) });
 
       const phoneIntelMap = await buildPhoneIntelMap([item]);
       const [itemWithPhoneCount] = attachPhoneIntel([item], phoneIntelMap);
@@ -213,13 +221,42 @@ export const PATCH = async (request, { params }) => {
 
       const body = await request.json();
       const sessionUser = await getSessionUser().catch(() => null);
+      if (!sessionUser?.user) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
+      const actor = getCallActor(sessionUser);
       const item = await LeadProperty.findById(params.id);
 
-      if (!item) return new Response('Parsed property not found', { status: 404 });
+      if (!item || !canAccessRequestedLead(item, actor)) return new Response('Parsed property not found', { status: 404 });
       const beforeSnapshot = pickActivitySnapshot(item);
       const beforeStage = item.stage;
       if (callClaimConflict(item, getCallActor(sessionUser).key)) {
          return Response.json({ error: `В обробці: ${item.callQueue.ownerName || 'інший працівник'}. Дочекайся завершення.` }, { status: 409 });
+      }
+      if (isTrainee(actor)) {
+         const allowedKeys = ['action', 'stage', 'editableFields', 'contactType', 'phone', 'leadname', 'location_text', 'callCenter', 'actualityGroup', 'marketReason', 'reviewStatus'];
+         if (Object.keys(body).some(key => !allowedKeys.includes(key)) || (body.action && body.action !== 'markBase') || (body.stage && !['raw', 'fake', 'rejected'].includes(body.stage))) {
+            return Response.json({ error: 'Стажеру доступне лише внесення результату контакту.' }, { status: 403 });
+         }
+         if (item.callQueue?.ownerKey !== actor.key || new Date(item.callQueue?.expiresAt || 0) <= new Date()) return Response.json({ error: 'Спочатку візьми оголошення в обробку.' }, { status: 409 });
+         // Update only the source listing. A trainee cannot modify linked Objects,
+         // duplicate groups, reservations, photos, or another employee's requests.
+         const edits = Object.fromEntries(['phone', 'leadname', 'location_text', 'contactType'].filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+         applyEditableFields(item, edits);
+         applyCallCenterFields(item, { callCenter: body.callCenter });
+         if (body.stage && !item.duplicateOf && !item.propertyId) item.stage = body.stage;
+         if (body.action === 'markBase') {
+            const group = ['active', 'inactive', 'paused'].includes(body.actualityGroup) ? body.actualityGroup : 'active';
+            Object.assign(item, buildParsingMarketPatch(group, body.marketReason, item));
+            item.reviewStatus = group === 'inactive' ? 'not_actual' : 'actual';
+            if (!item.duplicateOf && !item.propertyId) {
+               item.stage = 'qualified'; item.baseRemovedAt = undefined; item.baseRemovedByEmployee = undefined;
+            }
+         }
+         item.callCenter.updatedBy = actor.employeeId;
+         await item.save();
+         await logActivity({ entityType: 'leadProperty', entityId: item._id, action: body.action === 'markBase' ? 'moved' : 'updated', sessionUser, source: 'manual', title: item.title,
+            message: 'Внесено результат контакту за призначеним запитом', before: beforeSnapshot, after: pickActivitySnapshot(item),
+            meta: { propertyId: item.propertyId || null, actualityGroup: item.actualityGroup, parsingObjectAction: body.action === 'markBase' ? 'base' : undefined } });
+         return Response.json({ item: requestedLeadView(item, actor) });
       }
 
       if (body?.action === 'reserveInspection') {

@@ -226,6 +226,8 @@ const LeadPropertySchema = new Schema(
       callRequests: [{
          requestedByKey: { type: String, required: true },
          requestedByName: String,
+         assignedToKey: { type: String, default: '' },
+         assignedToName: { type: String, default: '' },
          level: { type: String, enum: ['interesting', 'priority', 'urgent'], required: true },
          note: String,
          dueAt: Date,
@@ -233,6 +235,9 @@ const LeadPropertySchema = new Schema(
          resolvedAt: { type: Date, default: null },
          resolvedByKey: String,
          resolution: String,
+         responseCommunication: { type: Schema.Types.ObjectId, ref: 'Communication', default: null },
+         lastCommunication: { type: Schema.Types.ObjectId, ref: 'Communication', default: null },
+         lastProcessedAt: { type: Date, default: null },
       }],
       callPriorityRank: { type: Number, default: 0 },
       duplicateOf: { type: Schema.Types.ObjectId, ref: "LeadProperty", default: null, index: true },
@@ -278,6 +283,7 @@ LeadPropertySchema.index({ importedAt: -1, _id: -1 });
 LeadPropertySchema.index({ 'callQueue.callbackOwnerKey': 1, 'callQueue.nextContactAt': 1, _id: 1 });
 LeadPropertySchema.index({ updatedAt: -1 });
 LeadPropertySchema.index({ callPriorityRank: -1, importedAt: -1 });
+LeadPropertySchema.index({ 'callRequests.assignedToKey': 1, updatedAt: -1 });
 LeadPropertySchema.index(
    { source: 1, sourceId: 1 },
    {
@@ -292,4 +298,14 @@ LeadPropertySchema.index({ source: 1, "attrs.reamak.siteName": 1, "attrs.reamak.
 LeadPropertySchema.index({ source: 1, "attrs.reamak.reamakPageUrl": 1 });
 
 const LeadProperty = models.LeadProperty || model("LeadProperty", LeadPropertySchema);
+
+// Next.js keeps compiled Mongoose models during hot reload. Refresh this path
+// on the existing model so older route imports also use the current request
+// schema. Replacing the array path recreates its subdocument constructor and
+// getters; adding child paths alone does not update that constructor.
+const requestFields = ['assignedToKey', 'assignedToName', 'responseCommunication', 'lastCommunication', 'lastProcessedAt'];
+if (requestFields.some(field => !LeadProperty.schema.path('callRequests')?.schema.path(field))) {
+   LeadProperty.schema.path('callRequests', LeadPropertySchema.path('callRequests'));
+}
+
 export default LeadProperty;

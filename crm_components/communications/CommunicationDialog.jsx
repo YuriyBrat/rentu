@@ -49,6 +49,7 @@ export default function CommunicationDialog({
    theme,
    mode,
    submitLabel = 'Зберегти',
+   children,
 }) {
    const fieldSx = getFieldSx(theme, mode);
    const form = value || EMPTY_COMMUNICATION_FORM;
@@ -116,6 +117,7 @@ export default function CommunicationDialog({
                   minRows={4}
                   sx={fieldSx}
                />
+               {children}
             </Stack>
          </DialogContent>
          <DialogActions sx={{ px: 3, pb: 2 }}>

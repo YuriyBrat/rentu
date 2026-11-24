@@ -7,6 +7,7 @@ import { getSessionUser } from '@/utils/getSessionUser';
 import { CALL_CENTER_ROLES, getCallActor, getNewCallQueueFilter, callPeriodStart, kyivDateKey } from '@/utils/crm/callCenter';
 import { cachedCRMQuery } from '@/utils/crm/queryCache';
 import { retryCallQueueStages } from '@/utils/crm/communicationOutcome.mjs';
+import { assignedRequestFilter, availableRequestFilter, isTrainee } from '@/utils/crm/callRequests.mjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,10 +18,13 @@ export async function GET(request) {
       if (!session?.user || !actor.key) return Response.json({ error: 'Увійди в CRM.' }, { status: 401 });
       if (!CALL_CENTER_ROLES.includes(actor.role)) return Response.json({ error: 'Недостатньо прав.' }, { status: 403 });
       await connectDB();
+      const leadScope = isTrainee(actor) ? assignedRequestFilter(actor) : {};
+      const allowedIds = isTrainee(actor) ? await LeadProperty.distinct('_id', leadScope) : null;
+      const communicationScope = allowedIds ? { entityId: { $in: allowedIds } } : {};
       const [latestLead, latestCommunication, latestActivity] = await Promise.all([
-         LeadProperty.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean(),
-         Communication.findOne({ entityType: 'leadProperty' }).sort({ createdAt: -1 }).select('createdAt').lean(),
-         CRMActivityLog.findOne({ entityType: { $in: ['leadProperty', 'communication'] } }).sort({ createdAt: -1 }).select('_id').lean(),
+         LeadProperty.findOne(leadScope).sort({ updatedAt: -1 }).select('updatedAt').lean(),
+         Communication.findOne({ entityType: 'leadProperty', ...communicationScope }).sort({ createdAt: -1 }).select('createdAt').lean(),
+         isTrainee(actor) ? null : CRMActivityLog.findOne({ entityType: { $in: ['leadProperty', 'communication'] } }).sort({ createdAt: -1 }).select('_id').lean(),
       ]);
       const revision = `${latestLead?.updatedAt?.toISOString() || ''}:${latestCommunication?.createdAt?.toISOString() || ''}:${latestActivity?._id || ''}`;
       const headers = { 'Cache-Control': 'no-store' };
@@ -35,6 +39,7 @@ export async function GET(request) {
          { 'meta.callCenter.actorKey': actor.key },
          ...(employeeId ? [{ createdByEmployee: employeeId }] : []),
       ] };
+      Object.assign(author, communicationScope);
       const reportKey = `call-center:${actor.key}:${days}:${kyivDateKey(now)}:${revision}`;
       const [calls, baseEvents, inspectionEvents, queue, recent] = await Promise.all([
          cachedCRMQuery(`${reportKey}:calls`, 30000, () => Communication.aggregate([
@@ -46,9 +51,10 @@ export async function GET(request) {
             { $match: {
                entityType: 'leadProperty', action: 'moved', createdAt: { $gte: start, $lte: now },
                'before.propertyId': null, 'meta.actualityGroup': 'active',
+               'before.stage': { $in: ['raw', 'processing', 'called'] },
                ...(employeeId ? { actorEmployee: employeeId } : { actorUserId: actor.key }),
             } },
-            { $group: { _id: '$meta.propertyId' } },
+            { $group: { _id: { $ifNull: ['$meta.propertyId', '$entityId'] } } },
          ])),
          cachedCRMQuery(`${reportKey}:inspection`, 30000, () => CRMActivityLog.aggregate([
             { $match: {
@@ -58,7 +64,7 @@ export async function GET(request) {
             } },
             { $group: { _id: { $ifNull: ['$after.propertyId', '$entityId'] } } },
          ])),
-         cachedCRMQuery(`${reportKey}:queue`, 2000, () => LeadProperty.aggregate([{ $facet: {
+         cachedCRMQuery(`${reportKey}:queue`, 2000, () => LeadProperty.aggregate([{ $match: leadScope }, { $facet: {
             new: [{ $match: {
                stage: { $in: ['raw', 'processing', 'called'] },
                $and: [
@@ -70,7 +76,10 @@ export async function GET(request) {
             mine: [{ $match: { 'callQueue.ownerKey': actor.key, 'callQueue.expiresAt': { $gt: now } } }, { $count: 'count' }],
             callbacks: [{ $match: { 'callQueue.callbackOwnerKey': actor.key, 'callQueue.nextContactAt': { $ne: null } } }, { $count: 'count' }],
             overdue: [{ $match: { 'callQueue.callbackOwnerKey': actor.key, 'callQueue.nextContactAt': { $lte: now, $ne: null } } }, { $count: 'count' }],
-            requests: [{ $match: { callRequests: { $elemMatch: { resolvedAt: null } } } }, { $count: 'count' }],
+            requests: [{ $match: availableRequestFilter(actor) }, { $count: 'count' }],
+            assignedRequests: [{ $match: { callRequests: { $elemMatch: { assignedToKey: actor.key, resolvedAt: null } } } }, { $count: 'count' }],
+            generalRequests: [{ $match: isTrainee(actor) ? { _id: null } : { callRequests: { $elemMatch: { assignedToKey: { $in: ['', null] }, resolvedAt: null } } } }, { $count: 'count' }],
+            completedRequests: [{ $match: { callRequests: { $elemMatch: { assignedToKey: actor.key, resolvedAt: { $ne: null } } } } }, { $count: 'count' }],
          } }])),
          cachedCRMQuery(`${reportKey}:recent`, 10000, () => Communication.find({ entityType: 'leadProperty', happenedAt: { $gte: start, $lte: now }, ...author })
             .sort({ happenedAt: -1 }).limit(8).select('entityId type text happenedAt meta').lean()),

@@ -65,11 +65,13 @@ const employees = [{ _id: own, manager: superior }, { _id: other, manager: super
 let employeeReads = 0;
 const Employee = { find: () => ({ lean: async () => { employeeReads++; return employees; } }) };
 const intakeRules = load('utils/crm/parsingIdentity.mjs', {}, ['ownsParsingIntake', 'hasActiveIntake', 'identityId']);
+const requestRules = load('utils/crm/callRequests.mjs', {}, ['isTrainee', 'canAccessRequestedLead']);
+const callRules = load('utils/crm/callCenter.js', {}, ['getCallActor']);
 const access = load('utils/crm/accessControl.js', { Types, Property, Employee, ...intakeRules }, ['buildPropertyAccessFilter', 'combineMongoFilters', 'canManageProperty', 'getEmployeeScopeIds']);
 const visibility = load('utils/crm/propertyVisibility.js', { Types, ...access, ...intakeRules }, ['canViewPropertyOwnerContacts', 'serializePropertyForUser', 'buildPropertyOwnerContactFilter', 'restrictPropertyOwnerContacts', 'redactPropertyOwnerContactText', 'withPropertyOwnerContactScope']);
 let actor = { employeeId: own, userId: own, role: 'realtor' };
 const dependencies = {
-   Types, Property, Employee, ...access, ...visibility, ...intakeRules,
+   Types, Property, Employee, ...access, ...visibility, ...intakeRules, ...requestRules, ...callRules,
    connectDB: async () => {}, getSessionUser: async () => actor,
    OperationEvent: { aggregate: async () => [], find: filter => query([{ _id: new Types.ObjectId(), property: rows[1]._id, type: 'review', review: { note: 'owner@example.test' }, occurredAt: new Date() }], filter) },
    FinanceEvent: { aggregate: async () => [], distinct: async () => [] },
@@ -126,9 +128,12 @@ async function testAccess() {
       assert.equal(history.total, 2);
       assertPrivate(history);
       assert.ok(history.items.every(item => !item.editable));
-      const conversation = await json(await communicationsApi.GET(req('entityType=property&entityId=' + rows[1]._id)));
-      assertPrivate(conversation);
-      assert.equal(conversation.items[0].responsibleEmployee.phone, '0679999988', 'Responsible realtor contacts remain available');
+      if (role === 'trainee') assert.equal((await communicationsApi.GET(req('entityType=property&entityId=' + rows[1]._id))).status, 404, 'Trainees now work only on assigned parsing requests');
+      else {
+         const conversation = await json(await communicationsApi.GET(req('entityType=property&entityId=' + rows[1]._id)));
+         assertPrivate(conversation);
+         assert.equal(conversation.items[0].responsibleEmployee.phone, '0679999988', 'Responsible realtor contacts remain available');
+      }
       const activity = await json(await activityApi.GET(req('')));
       assertPrivate(activity);
       assert.ok(!JSON.stringify(activity).includes('0661112233'), 'Historical owner contacts must not leak through audit snapshots');
@@ -194,8 +199,11 @@ async function testHierarchy() {
          assert.equal(detail.item.ownerContactsHidden, false);
          const history = await json(await timelineApi.GET(null, { params: { id: String(rows[1]._id) } }));
          assert.ok(history.items.some(item => item.text.includes('097 123 45 67')));
-         const conversation = await json(await communicationsApi.GET(req('entityType=property&entityId=' + rows[1]._id)));
-         assert.ok(conversation.items[0].text.includes('owner@example.test'));
+         if (role === 'trainee') assert.equal((await communicationsApi.GET(req('entityType=property&entityId=' + rows[1]._id))).status, 404);
+         else {
+            const conversation = await json(await communicationsApi.GET(req('entityType=property&entityId=' + rows[1]._id)));
+            assert.ok(conversation.items[0].text.includes('owner@example.test'));
+         }
          const activity = await json(await activityApi.GET(req('')));
          assert.ok(JSON.stringify(activity).includes('0661112233'));
          assert.equal((await json(await listApi.GET(req('catalog=agency&q=123-45-67')))).total, 3, 'Phone search follows the same hierarchy');

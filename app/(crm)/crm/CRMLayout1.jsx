@@ -144,7 +144,8 @@ export default function CRMLayout({ children }) {
 
    const { theme, mode, toggleTheme } = useCRMTheme();
    const { data: session } = useSession();
-   const canOpenAdvertising = session?.user?.role !== 'callcenter';
+   const traineeMode = session?.user?.role === 'trainee';
+   const canOpenAdvertising = !['callcenter', 'trainee'].includes(session?.user?.role);
    const canManageIntegrations = session?.user?.isFallbackAdmin || ['owner', 'admin'].includes(session?.user?.role);
 
    const { user } = useCurrentUser();
@@ -442,7 +443,7 @@ export default function CRMLayout({ children }) {
             >
                <Toolbar sx={{ gap: navodkyMode ? { xs: 1, sm: 2 } : 2, ...(navodkyMode ? { px: { xs: 1.5, sm: 3 } } : {}) }}>
                   <Stack direction="row" alignItems="center" spacing={navodkyMode ? { xs: 1, sm: 2 } : 2} sx={{ flexGrow: 1, minWidth: 0 }}>
-                     {callCenterMode ? <IconButton component={Link} href="/crm/parsing" aria-label="До CRM" sx={{ color: TEXT }}><ArrowBackRoundedIcon /></IconButton> : <IconButton
+                     {callCenterMode ? (!traineeMode && <IconButton component={Link} href="/crm/parsing" aria-label="До CRM" sx={{ color: TEXT }}><ArrowBackRoundedIcon /></IconButton>) : <IconButton
                         color="inherit"
                         onClick={() => setOpen((o) => !o)}
                         aria-label={open ? 'Згорнути меню CRM' : 'Відкрити меню CRM'}
@@ -596,11 +597,11 @@ export default function CRMLayout({ children }) {
                         </MenuItem>
                      )}
 
-                     {['owner', 'admin', 'manager', 'callcenter', 'realtor'].includes(session?.user?.role) && <MenuItem component={Link} href="/crm/call-center" onClick={handleMenuClose}>
+                     {['owner', 'admin', 'manager', 'callcenter', 'realtor', 'trainee'].includes(session?.user?.role) && <MenuItem component={Link} href="/crm/call-center" onClick={handleMenuClose}>
                         <HeadsetMicRoundedIcon sx={{ mr: 1, color: '#60a5fa' }} /> Кабінет продзвону
                      </MenuItem>}
 
-                     <MenuItem
+                     {!traineeMode && <MenuItem
                         onMouseEnter={handleGenerationMenuOpen}
                         onClick={handleGenerationMenuOpen}
                         sx={{ justifyContent: 'space-between', gap: 2 }}
@@ -609,7 +610,7 @@ export default function CRMLayout({ children }) {
                            <DescriptionRoundedIcon sx={{ mr: 1, color: ACCENT }} /> Генерації
                         </Box>
                         <ArrowForwardIosRoundedIcon sx={{ fontSize: 14, color: 'rgba(255,255,255,0.55)' }} />
-                     </MenuItem>
+                     </MenuItem>}
 
                       <Menu
                          anchorEl={generationAnchorEl}
@@ -641,9 +642,9 @@ export default function CRMLayout({ children }) {
                         </MenuItem>
                      </Menu>
 
-                     <MenuItem component={Link} href="/crm/roles" onClick={handleMenuClose}>
+                     {!traineeMode && <MenuItem component={Link} href="/crm/roles" onClick={handleMenuClose}>
                         <ManageAccountsRoundedIcon sx={{ mr: 1, color: ACCENT }} /> Логіка ролей
-                     </MenuItem>
+                     </MenuItem>}
 
                      {canManageIntegrations && <MenuItem
                         id="crm-integrations-trigger"

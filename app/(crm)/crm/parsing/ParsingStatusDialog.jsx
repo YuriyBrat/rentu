@@ -23,6 +23,7 @@ import {
 } from '@/crm_components/communications/communicationMeta';
 import DriveEtaRoundedIcon from '@mui/icons-material/DriveEtaRounded';
 import PhoneMissedRoundedIcon from '@mui/icons-material/PhoneMissedRounded';
+import CallRequestContext from './CallRequestContext';
 import { getParsingStageKey, isInspectionReservationActive } from './ParsingRowCard';
 import { getPhoneValidation } from '@/utils/crm/phone';
 import { getParsingMarketState, PARSING_MARKET_REASONS } from '@/utils/crm/parsingMarket';
@@ -120,6 +121,7 @@ export function buildInitialStatusForm(item) {
       leadname: item?.leadname || '',
       location_text: item?.callCenter?.verifiedAddressText?.trim() || item?.location_text || '',
       callOutcome: 'reached',
+      requestDecision: 'complete',
       nextContactAt: '',
       scheduleFollowup: false,
       submissionId: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
@@ -165,6 +167,7 @@ export default function ParsingStatusDialog({
    canRecordCall = true,
    contactSaved = false,
    onOpenObject,
+   actor,
 }) {
    const fieldSx = getFieldSx(theme, mode);
    const phone = getPhoneValidation(form?.phone);
@@ -173,7 +176,7 @@ export default function ParsingStatusDialog({
    const needsCommunication = ['base', 'inactive', 'paused', 'duplicate', 'fake'].includes(status);
    const showCallCenter = ['base', 'paused'].includes(status);
    const parsingStage = getParsingStageKey(item);
-   const showReserveInspection = !noAnswer && !isInspectionReservationActive(item) &&
+   const showReserveInspection = !!canReserveInspection && !noAnswer && !isInspectionReservationActive(item) &&
       (
          parsingStage === 'inspection_ready' ||
          (!!canReserveInspection && ['raw', 'base'].includes(parsingStage))
@@ -223,6 +226,7 @@ export default function ParsingStatusDialog({
          </DialogTitle>
          <DialogContent>
             <Stack spacing={1.4} sx={{ mt: 0.5 }}>
+               <CallRequestContext item={item} actor={actor} decision={form?.requestDecision} onChange={value => set('requestDecision', value)} disabled={saving || contactSaved} noAnswer={noAnswer} theme={theme} fieldSx={fieldSx} />
                {!!error && <Alert severity="error" sx={{ borderRadius: 2 }}>{error}</Alert>}
                <Box data-testid="parsing-contact-actions" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: { xs: 0.75, sm: 1.5 }, alignItems: 'stretch' }}>
                <Button
@@ -316,7 +320,7 @@ export default function ParsingStatusDialog({
                      Статус
                   </Typography>
                   <Stack direction="row" spacing={0.7} flexWrap="wrap" useFlexGap>
-                     {STATUS_OPTIONS.map((option) => (
+                     {STATUS_OPTIONS.filter(option => actor?.role !== 'trainee' || option.value !== 'duplicate').map((option) => (
                         <Button
                            key={option.value}
                            disabled={saving}

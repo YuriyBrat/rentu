@@ -20,6 +20,7 @@ import { CallWorkflowBar } from './CallCenterWorkspace';
 import { getPhoneValidation } from '@/utils/crm/phone';
 import { getParsingMarketState } from '@/utils/crm/parsingMarket';
 import { parsingDisplayStage } from '@/utils/crm/parsingIdentity.mjs';
+import { parsingAddressParts, parsingDealLabel, parsingEstateLabel, parsingFloorLabel } from '@/utils/crm/parsingCard.mjs';
 
 function formatMoney(value, currency = 'USD') {
    if (!value && value !== 0) return '-';
@@ -91,32 +92,10 @@ function getCommunicationAgeMeta(days, theme) {
    return { label: `${days}д`, color: '#ef4444', bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.35)' };
 }
 
-function getRoomFloorText(item) {
-   const rooms = item?.rooms ? `${item.rooms}к` : '-';
-   const floor = item?.floor || item?.floors ? `${item?.floor || '-'}/${item?.floors || '-'}` : '';
-   return floor ? `${rooms} · ${floor}` : rooms;
-}
-
 function getImage(item) {
    const image = Array.isArray(item?.images) ? item.images[0] : null;
    if (typeof image === 'string') return image;
    return image?.url || '/krm/logo-krm.png';
-}
-
-function getRoomFloorDisplay(item) {
-   const rooms = item?.rooms ? `${item.rooms}к` : '-';
-   const floorNum = Number(item?.floor);
-   const floorsNum = Number(item?.floors);
-   const floor = Number.isFinite(floorNum) &&
-      Number.isFinite(floorsNum) &&
-      floorNum > 0 &&
-      floorsNum > 0 &&
-      floorNum <= floorsNum &&
-      floorsNum <= 40
-      ? `${floorNum}/${floorsNum}`
-      : '';
-
-   return floor ? `${rooms} · ${floor}` : rooms;
 }
 
 function getImageUrl(image) {
@@ -218,12 +197,6 @@ function buildDateTooltip(item) {
    });
 
    return unique.join('\n') || 'Даних сайту поки немає';
-}
-
-function buildAddress(item) {
-   return item?.location_text ||
-      [item?.location?.city, item?.location?.street, item?.location?.number].filter(Boolean).join(', ') ||
-      'Адреса не вказана';
 }
 
 function getSourceLabel(source) {
@@ -463,14 +436,14 @@ function CommunicationClock({ item, theme, onClick }) {
    );
 }
 
-function ContactCell({ item, theme, onPhoneFilter, activePhone }) {
+function ContactCell({ item, theme, onPhoneFilter, activePhone, compact = false }) {
    const count = getPhoneCount(item);
    const kind = getContactKind(item);
    const phone = getPhoneValidation(item?.phone);
    const active = activePhone === phone.normalized;
 
    return (
-      <Stack spacing={0.15} sx={{ minWidth: 0, display: { xs: 'none', lg: 'flex' } }}>
+      <Stack spacing={0.15} sx={{ minWidth: 0, display: compact ? 'flex' : { xs: 'none', lg: 'flex' } }}>
          <Stack direction="row" spacing={0.45} alignItems="center" minWidth={0}>
             <Tooltip title={phone.error}>
                <Typography sx={{ color: phone.isValid ? theme.text : '#ef4444', fontWeight: 850, fontSize: 12.4 }} noWrap>
@@ -511,14 +484,14 @@ function ContactCell({ item, theme, onPhoneFilter, activePhone }) {
             )}
          </Stack>
 
-         <Tooltip title={kind.label}>
+         {!compact && <Tooltip title={kind.label}>
             <Stack direction="row" spacing={0.45} alignItems="center" sx={{ color: kind.color, minWidth: 0 }}>
                <Box sx={{ display: 'flex', '& svg': { fontSize: 15 } }}>{kind.icon}</Box>
                <Typography sx={{ fontSize: 10.5, fontWeight: 950, lineHeight: 1 }} noWrap>
                   {kind.label}
                </Typography>
             </Stack>
-         </Tooltip>
+         </Tooltip>}
       </Stack>
    );
 }
@@ -543,6 +516,8 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
    const galleryImages = useMemo(() => normalizeLightboxImages(item?.images), [item?.images]);
    const previousPrice = getPreviousPrice(item);
    const sourceDates = getSourceDates(item);
+   const address = parsingAddressParts(item);
+   const floorLabel = parsingFloorLabel(item);
 
    const iconButtonSx = {
       width: 31,
@@ -581,8 +556,9 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
                      : (mode === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.025)'),
              display: 'grid',
              gridTemplateColumns: {
-                xs: '36px 42px 1fr',
-                lg: '36px 44px minmax(190px, 1.32fr) 84px 72px 94px minmax(145px, 0.75fr) 74px 92px minmax(132px, auto)',
+                xs: '36px 42px minmax(0, 1fr)',
+                lg: '36px 40px minmax(120px, 0.75fr) minmax(100px, 1.5fr) 38px 52px 84px 112px 58px 82px 104px',
+                xl: '36px 44px minmax(145px, 0.85fr) minmax(200px, 1.5fr) 48px 62px 96px minmax(125px, 0.8fr) 66px 92px 104px',
              },
             gap: 0.8,
             alignItems: 'center',
@@ -610,29 +586,43 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
             }}
          />
 
-         <Stack spacing={0.25} minWidth={0}>
+         <Stack data-parsing-identity spacing={0.25} minWidth={0} sx={{ overflow: 'hidden' }}>
             <Stack direction="row" spacing={0.6} alignItems="center" minWidth={0}>
-               <SourceButton item={item} theme={theme} />
-               <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 13.3 }} noWrap>
-                  {item?.title || 'Без назви'}
-               </Typography>
+               <Tooltip title={item?.title || ''}>
+                  <Typography sx={{ color: theme.text, fontWeight: 900, fontSize: 13.3, lineHeight: '17.7px', minWidth: 0 }} noWrap>
+                     {parsingEstateLabel(item)}
+                  </Typography>
+               </Tooltip>
+               <Box sx={{ display: { xs: 'block', lg: 'none' }, flexShrink: 0 }}><SourceButton item={item} theme={theme} /></Box>
             </Stack>
-
-            <Typography sx={{ color: theme.textSoft, fontSize: 11.8 }} noWrap>
-               {buildAddress(item)}
-            </Typography>
+            <Stack direction="row" spacing={0.65} alignItems="center" minWidth={0} useFlexGap sx={{ whiteSpace: 'nowrap', display: { xs: 'none', lg: 'flex' } }}>
+               <Typography sx={{ color: theme.textSoft, fontSize: 11.5, flexShrink: 0 }}>{parsingDealLabel(item)}</Typography>
+               <SourceButton item={item} theme={theme} />
+            </Stack>
+            <Tooltip title={address.full || 'Адресу не вказано'}>
+               <Typography data-parsing-mobile-address noWrap sx={{ display: { xs: 'block', lg: 'none' }, color: theme.textSoft, fontSize: 11.8 }}>
+                  <Box component="span" data-parsing-mobile-street sx={{ color: theme.text, fontWeight: 850 }}>{address.street}</Box>{address.context ? ` · ${address.context}` : ''}
+               </Typography>
+            </Tooltip>
          </Stack>
 
-         <Typography sx={{ color: theme.textSoft, fontSize: 12.2, display: { xs: 'none', lg: 'block' } }}>
-            {getRoomFloorDisplay(item)}
+         <Tooltip title={address.full || 'Адресу не вказано'}>
+            <Stack data-parsing-address spacing={0.3} sx={{ minWidth: 0, overflow: 'hidden', display: { xs: 'none', lg: 'flex' }, pl: 1.25, py: 0.15, borderLeft: `2px solid ${theme.accent}55` }}>
+               <Typography data-parsing-street noWrap sx={{ color: theme.text, fontSize: { xs: 14, lg: 14.5 }, fontWeight: 850, lineHeight: 1.3 }}>{address.street}</Typography>
+               {address.context && <Typography data-parsing-address-context noWrap sx={{ color: theme.textSoft, fontSize: 11.2, lineHeight: 1.35 }}>{address.context}</Typography>}
+            </Stack>
+         </Tooltip>
+
+         <Typography data-parsing-floor title="Поверх / поверховість" sx={{ color: theme.textSoft, fontSize: 12.2, display: { xs: 'none', lg: 'block' } }}>
+            {floorLabel}
          </Typography>
 
-         <Typography sx={{ color: theme.textSoft, fontSize: 12.2, display: { xs: 'none', lg: 'block' } }}>
+         <Typography noWrap sx={{ color: theme.textSoft, fontSize: 12.2, display: { xs: 'none', lg: 'block' } }}>
             {item?.square_tot ? `${item.square_tot} м²` : '-'}
          </Typography>
 
          <Stack spacing={0.05} sx={{ display: { xs: 'none', lg: 'flex' }, minWidth: 0 }}>
-            <Typography sx={{ color: theme.text, fontWeight: 950, fontSize: 12.2, lineHeight: 1.05 }}>
+            <Typography noWrap sx={{ color: theme.text, fontWeight: 950, fontSize: 12.2, lineHeight: 1.05 }}>
                {formatMoney(item?.cost, item?.currency)}
             </Typography>
             {previousPrice && (
@@ -739,15 +729,16 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
                flexWrap: 'nowrap',
             }}
          >
-             <Typography sx={{ color: theme.textSoft, fontSize: 11, mr: 'auto', display: { xs: 'block', lg: 'none' } }}>
-                {meta.label} · {item?.phone || 'контакт -'}
-             </Typography>
+             <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ mr: 'auto', minWidth: 0, display: { xs: 'flex', lg: 'none' } }}>
+                <Button size="small" onClick={() => { if (!reservationActive || canManageReservation) onStatus?.(item); }} sx={{ minWidth: 0, px: 0.7, py: 0.25, color: meta.color, bgcolor: `${meta.color}18`, border: `1px solid ${meta.color}45`, fontSize: 10.5, fontWeight: 850, textTransform: 'none', borderRadius: 1.5 }}>{meta.compact || meta.label}</Button>
+                <ContactCell item={item} theme={theme} onPhoneFilter={onPhoneFilter} activePhone={activePhone} compact />
+             </Stack>
 
-             <Tooltip title="Редагувати">
-                <IconButton onClick={() => onEdit?.(item)} sx={iconButtonSx}>
+             {onEdit && <Tooltip title="Редагувати">
+                <IconButton onClick={() => onEdit(item)} sx={iconButtonSx}>
                    <EditRoundedIcon fontSize="small" />
                 </IconButton>
-             </Tooltip>
+             </Tooltip>}
 
              <Tooltip title={expanded ? 'Згорнути' : 'Розгорнути'}>
                <IconButton onClick={() => onToggleExpand?.(item)} sx={iconButtonSx}>
@@ -1009,7 +1000,7 @@ export default function ParsingRowCard({ item, expanded, onToggleExpand, onStatu
                         <Chip size="small" label={item?.leadname ? `Контакт: ${item.leadname}` : 'Контакт -'} />
                         <Chip size="small" label={item?.rooms ? `${item.rooms} кім.` : 'Кімнати -'} />
                         <Chip size="small" label={item?.square_tot ? `${item.square_tot} м2` : 'Площа -'} />
-                        <Chip size="small" label={getRoomFloorDisplay(item).includes('·') ? `${getRoomFloorDisplay(item).split('·')[1].trim()} поверх` : 'Поверх -'} />
+                        <Chip size="small" label={floorLabel !== '—' ? `${floorLabel} поверх` : 'Поверх -'} />
                         {!!item?.duplicatePropertyId && (
                            <Chip size="small" label={`Дубль бази: ${item.duplicatePropertyId.title || item.duplicatePropertyId.location_text || 'обʼєкт'}`} />
                         )}

@@ -754,7 +754,12 @@
       try {
          const payload = buildPayload(event.target);
          const data = await send(payload);
-         const status = data.created ? 'Створено в базі парсингу' : data.duplicates ? 'Вже є в базі, оновив скан' : 'Готово';
+         const protectedRecord = data.results?.some((item) => item.protectedFromImport);
+         const updatedRecord = data.results?.some((item) => item.updated);
+         const status = data.created ? 'Створено в базі парсингу'
+            : protectedRecord ? 'Вже опрацьовано у CRM — дані збережено'
+               : updatedRecord ? 'Оновлено картку «Нові»'
+                  : data.duplicates ? 'Вже є у CRM — змін не внесено' : 'Готово';
          panel(`<b>${status}</b><br>Створено: ${data.created || 0}, дублікати: ${data.duplicates || 0}.<br>Alt+клік - забрати ще один.`);
       } catch (error) {
          panel(`<b>Не вийшло імпортувати</b><br>${clean(error.message)}<br>Alt+клік - спробувати ще раз.`);

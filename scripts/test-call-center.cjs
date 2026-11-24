@@ -6,6 +6,9 @@ const { randomUUID } = require('node:crypto');
 const { Types } = require('mongoose');
 
 const helper = fs.readFileSync('utils/crm/callCenter.js', 'utf8').replace(/export (const|function)/g, '$1');
+const requestHelper = fs.readFileSync('utils/crm/callRequests.mjs', 'utf8').replace(/export /g, '');
+const processingHelper = fs.readFileSync('utils/crm/callRequestProcessing.js', 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
+const outcomeHelper = fs.readFileSync('utils/crm/communicationOutcome.mjs', 'utf8').replace(/export /g, '');
 const route = fs.readFileSync('app/api/crm/parsing/[id]/workflow/route.js', 'utf8')
    .replace(/^import .*;\r?\n/gm, '').replace('export async function POST', 'async function POST');
 const id = '507f1f77bcf86cd799439011';
@@ -19,7 +22,7 @@ function matches(doc, filter) {
       if (key === '$or') return expected.some(part => matches(doc, part));
       const actual = read(doc, key);
       if (expected === null) return actual == null;
-      if (typeof expected !== 'object' || expected instanceof Date) return String(actual) === String(expected);
+      if (typeof expected !== 'object' || Object.prototype.toString.call(expected) === '[object Date]') return String(actual) === String(expected);
       if ('$not' in expected) return !matches({ value: actual }, { value: expected.$not });
       if ('$elemMatch' in expected) return (actual || []).some(row => matches(row, expected.$elemMatch));
       if ('$in' in expected) return expected.$in.some(value => value == null ? actual == null : actual === value);
@@ -35,7 +38,7 @@ function assign(doc, path, value, filter) {
    for (let index = 0; index < keys.length - 1; index++) {
       const key = keys[index];
       if (key === '$') {
-         current = current.find(row => matches(row, filter.callRequests.$elemMatch));
+         current = current.find(row => String(row._id) === String(filter.matchedCallRequestId));
       } else {
          current[key] ??= {};
          current = current[key];
@@ -46,6 +49,7 @@ function assign(doc, path, value, filter) {
 
 const query = value => ({ lean: async () => copy(value), then: (resolve, reject) => Promise.resolve(copy(value)).then(resolve, reject) });
 const LeadProperty = {
+   async updateOne(filter, update) { return this.findOneAndUpdate(filter, update); },
    findById: key => query(records.get(key)),
    findOne: filter => query([...records.values()].find(item => matches(item, filter))),
    async findOneAndUpdate(filter, update) {
@@ -56,7 +60,9 @@ const LeadProperty = {
          assert.ok(update[0].$set.callPriorityRank, 'Priority is recalculated in the atomic database pipeline');
          item.callPriorityRank = Math.max(0, ...(item.callRequests || []).filter(row => !row.resolvedAt).map(row => ({ interesting: 1, priority: 2, urgent: 3 }[row.level])));
       } else {
-         for (const [path, value] of Object.entries(update.$set || {})) assign(item, path, value, filter);
+         // Mongo resolves the positional row before applying any field changes.
+         const matchedCallRequestId = item.callRequests?.find(row => matches(row, filter.callRequests?.$elemMatch || {}))?._id;
+         for (const [path, value] of Object.entries(update.$set || {})) assign(item, path, value, { ...filter, matchedCallRequestId });
          for (const [path, value] of Object.entries(update.$push || {})) {
             item[path] ??= [];
             item[path].push({ _id: new Types.ObjectId().toString(), resolvedAt: null, ...copy(value) });
@@ -70,7 +76,7 @@ const Communication = {
    async create(value) {
       const requestId = value.meta.callCenter.requestId;
       if (calls.has(requestId)) throw Object.assign(new Error('duplicate'), { code: 11000 });
-      const item = { _id: new Types.ObjectId().toString(), ...copy(value) };
+      const item = { _id: new Types.ObjectId().toString(), createdAt: new Date(), ...copy(value) };
       calls.set(requestId, item);
       return copy(item);
    },
@@ -82,7 +88,7 @@ function client(key, role = 'callcenter', authenticated = true) {
       connectDB: async () => {}, logActivity: async () => {}, console: { error() {} },
       getSessionUser: async () => authenticated ? { user: { id: key, name: key }, userId: key, role } : null,
    });
-   vm.runInContext(helper + '\n' + route + '\nglobalThis.api = POST;', context);
+   vm.runInContext(helper + '\n' + requestHelper + '\n' + outcomeHelper + '\n' + processingHelper + '\n' + route + '\nglobalThis.api = POST;', context);
    return { context, async post(body) {
       const response = await context.api({ json: async () => body }, { params: { id } });
       return { status: response.status, ...(await response.json()) };
@@ -126,9 +132,10 @@ async function run() {
    assert.equal(records.get(id).callRequests.length, 2);
    assert.equal(records.get(id).callPriorityRank, 3);
    const requestId = records.get(id).callRequests[0]._id;
-   assert.equal((await bob.post({ action: 'resolveRequest', requestId, resolution: 'Done' })).status, 404);
+   assert.equal((await bob.post({ action: 'resolveRequest', requestId, resolution: 'Done' })).status, 400);
    assert.equal((await bob.post({ action: 'claim' })).status, 200);
-   assert.equal((await bob.post({ action: 'resolveRequest', requestId, resolution: 'Owner confirmed' })).status, 200);
+   records.get(id).callRequests[1].assignedToKey = 'alice';
+   assert.equal((await bob.post({ action: 'outcome', submissionId: randomUUID(), outcome: 'reached', text: 'Owner confirmed' })).status, 200);
    assert.equal(records.get(id).callPriorityRank, 1, 'Resolving urgent request leaves the other realtor request active');
 
    records.get(id).callQueue.expiresAt = new Date(Date.now() - 1000);
