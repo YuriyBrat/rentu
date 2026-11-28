@@ -721,7 +721,7 @@
    function getToken() {
       let token = localStorage.getItem(TOKEN_KEY) || '';
       if (!token) {
-         token = window.prompt('REAMAK import token для Karamax CRM (можна лишити пустим для тесту):', '') || '';
+         token = window.prompt('Введи кодове слово для Karamax REAMAK Hunter. Отримай його в адміністратора:', '') || '';
          if (token) localStorage.setItem(TOKEN_KEY, token);
       }
       return token;

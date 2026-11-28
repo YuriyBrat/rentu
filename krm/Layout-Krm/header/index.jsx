@@ -18,6 +18,7 @@ import {
   Fade,
 } from "@mui/material";
 
+import { SITE_PHONE_DISPLAY, SITE_PHONE_HREF } from '@/config/siteContact';
 import WifiCalling3Icon from "@mui/icons-material/WifiCalling3";
 import BusinessIcon from "@mui/icons-material/Business";
 import WorkIcon from "@mui/icons-material/Work";
@@ -63,7 +64,7 @@ export const headerNav = [
 const AppHeader = () => {
   const theme = useTheme();
   const [pathName, setPathName] = useState("");
-  const [phone] = useState("067 9850 911");
+  const phone = SITE_PHONE_DISPLAY;
 
   // Popover
   const [anchorEl, setAnchorEl] = useState(null);
@@ -143,7 +144,7 @@ const AppHeader = () => {
                 color="text.secondary"
               >
                 <Link
-                  href={"tel: +38" + phone}
+                  href={SITE_PHONE_HREF}
                   position="relative"
                   left="20%"
                   top="2px"

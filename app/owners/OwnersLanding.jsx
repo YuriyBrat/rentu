@@ -11,7 +11,7 @@ import { createOwnersAnalytics } from '@/utils/owners/analytics.mjs';
 import { ownersTrust } from './trust.config';
 import s from './owners.module.css';
 
-const PHONE = '+380679850911';
+import { SITE_PHONE as PHONE, SITE_PHONE_DISPLAY as PHONE_LABEL } from '@/config/siteContact';
 const scenarios = [
   { id: 'speed', number: '01', label: 'Пріоритет — швидкість', title: 'Коли час має значення.', description: 'Визначаємо конкурентну стартову ціну та зосереджуємо рекламу на покупцях, готових до рішення. Обговорюємо, який торг відповідає вашому пріоритету.', note: 'Підійде, якщо ви плануєте переїзд або наступну покупку.', bars: [42, 90, 44], tags: ['Конкурентна ціна', 'Активне просування', 'Готовність до переговорів'] },
   { id: 'balance', number: '02', label: 'Баланс ціни та часу', title: 'Продуманий вихід на ринок.', description: 'Зіставляємо вашу квартиру з конкурентами, готуємо презентацію та визначаємо обґрунтовану стартову ціну. Оцінюємо відгук покупців і коригуємо план за результатами.', note: 'Підійде, якщо хочете обґрунтовану ціну й керований процес.', bars: [70, 65, 65], tags: ['Аналіз конкурентів', 'Сильна презентація', 'Рішення на основі попиту'] },
@@ -69,7 +69,7 @@ function PrivacyChoices({ consent, onChange }) {
     <div className={s.container}><details>
       <summary>Приватність та налаштування аналітики <ChevronDown size={15} /></summary>
       <div className={s.privacyContent}>
-        <div><h2>Ваші дані та ваш вибір.</h2><p>KARAMAX отримує ім’я, телефон, район або вулицю, параметри квартири та спосіб зв’язку лише після надсилання форми зі згодою. Використовуємо ці дані для відповіді та підготовки розбору; зберігаємо в CRM, а повідомлення про заявку надходить команді в Telegram. Це не підписка на рекламні розсилки.</p><p>Адреса сторінки входу зберігається без довільних параметрів і фрагмента. Аналітика, UTM і рекламні ідентифікатори необов’язкові. Без дозволу зовнішні трекери не завантажуються. Для уточнення, зміни або видалення даних зверніться за номером <a href={`tel:${PHONE}`}>067 985 09 11</a>.</p></div>
+        <div><h2>Ваші дані та ваш вибір.</h2><p>KARAMAX отримує ім’я, телефон, район або вулицю, параметри квартири та спосіб зв’язку лише після надсилання форми зі згодою. Використовуємо ці дані для відповіді та підготовки розбору; зберігаємо в CRM, а повідомлення про заявку надходить команді в Telegram. Це не підписка на рекламні розсилки.</p><p>Адреса сторінки входу зберігається без довільних параметрів і фрагмента. Аналітика, UTM і рекламні ідентифікатори необов’язкові. Без дозволу зовнішні трекери не завантажуються. Для уточнення, зміни або видалення даних зверніться за номером <a href={`tel:${PHONE}`}>{PHONE_LABEL}</a>.</p></div>
         <div className={s.privacyControls}><label><input type="checkbox" checked={choices.analytics} onChange={event => { setChoices(previous => ({ ...previous, analytics: event.target.checked })); setSaved(false); }} /> Аналітика відвідувань та UTM (Google Analytics)</label><label><input type="checkbox" checked={choices.ads} onChange={event => { setChoices(previous => ({ ...previous, ads: event.target.checked })); setSaved(false); }} /> Рекламне вимірювання та мітки кліків (Google Ads, Meta)</label><p>Вибір можна змінити тут будь-коли. Він не впливає на можливість отримати розбір.</p><div><button type="button" onClick={() => { onChange(choices); setSaved(true); }}>Зберегти вибір</button><button type="button" onClick={() => { onChange({ analytics: false, ads: false }); setSaved(true); }}>Без аналітики</button></div><span role="status">{saved ? 'Ваш вибір збережено.' : ''}</span></div>
       </div>
     </details></div>
@@ -218,7 +218,7 @@ export default function OwnersLanding() {
 
   useEffect(() => {
     let storage;
-    try { storage = window.sessionStorage; } catch { storage = { getItem: () => null, setItem() {}, removeItem() {} }; }
+    try { storage = window.sessionStorage; } catch { storage = { getItem: () => null, setItem() { }, removeItem() { } }; }
     attribution.current ||= createOwnersAttribution(window.location.href, storage);
     measurements.current ||= createOwnersAnalytics(window);
     let saved = { analytics: false, ads: false };
@@ -284,7 +284,7 @@ export default function OwnersLanding() {
           <span className={s.headerTagline}>Вміємо продавати<br />нерухомість.</span>
         </div>
         <nav className={s.desktopNav} aria-label="Навігація сторінкою"><a href="#analysis">Ваш розбір</a><a href="#strategy">Стратегії</a><a href="#process">Як це працює</a></nav>
-        <div className={s.headerActions}><a className={s.phone} href={`tel:${PHONE}`}><Phone size={15} aria-hidden="true" /><span>067 985 09 11</span></a><a href="#request" className={s.headerCta}>Отримати розбір <ArrowUpRight size={15} /></a><button ref={menuButton} type="button" className={s.menuButton} aria-label={menuOpen ? 'Закрити меню' : 'Відкрити меню'} aria-expanded={menuOpen} aria-controls="owners-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X /> : <Menu />}</button></div>
+        <div className={s.headerActions}><a className={s.phone} href={`tel:${PHONE}`}><Phone size={15} aria-hidden="true" /><span>{PHONE_LABEL}</span></a><a href="#request" className={s.headerCta}>Отримати розбір <ArrowUpRight size={15} /></a><button ref={menuButton} type="button" className={s.menuButton} aria-label={menuOpen ? 'Закрити меню' : 'Відкрити меню'} aria-expanded={menuOpen} aria-controls="owners-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X /> : <Menu />}</button></div>
       </div>
       <div className={s.mobileTagline}>Вміємо продавати нерухомість.</div>
       {menuOpen && <nav id="owners-mobile-nav" data-placement="mobile_menu" className={s.mobileNav} aria-label="Мобільна навігація">{[['#analysis', 'Ваш персональний розбір'], ['#strategy', 'Три стратегії продажу'], ['#process', 'Як це працює'], ['#faq', 'Поширені запитання'], ['#request', 'Отримати мій розбір']].map(([href, text]) => <a key={href} href={href} onClick={() => setMenuOpen(false)}>{text}<ArrowUpRight size={18} /></a>)}</nav>}
@@ -330,8 +330,8 @@ export default function OwnersLanding() {
           <div className={s.trustYear}><span>KARAMAX</span><strong>{ownersTrust.founded}</strong><small>Засновано у 2018 році</small></div>
           <div><span className={s.eyebrow}>ЛОКАЛЬНИЙ ДОСВІД. ОСОБИСТА УВАГА.</span><h2 id="trust-title">Вашу квартиру аналізують люди, які знають <em>ринок Львова</em></h2><p>{ownersTrust.specialization}</p><p>Розбір готуємо навколо вашої квартири та ваших планів. Наступні кроки й умови співпраці обговорюємо особисто.</p></div>
         </Reveal>
-        {ownersTrust.expert.verified && ['name', 'role', 'bio', 'photo'].every(key => ownersTrust.expert[key]) && <Reveal className={s.expert}><div className={s.expertPhoto}><Image src={ownersTrust.expert.photo} alt={ownersTrust.expert.name} fill sizes="(max-width: 560px) 120px, 180px" /></div><div><h3>{ownersTrust.expert.name}</h3><span>{ownersTrust.expert.role}</span><p>{ownersTrust.expert.bio}</p></div></Reveal>}
-        {ownersTrust.saleCase.verified && ['title', 'context', 'approach', 'result'].every(key => ownersTrust.saleCase[key]) && <Reveal className={s.saleCase}><span className={s.eyebrow}>РЕАЛЬНИЙ КЕЙС ПРОДАЖУ</span><h3>{ownersTrust.saleCase.title}</h3><p>{ownersTrust.saleCase.context}</p><p>{ownersTrust.saleCase.approach}</p><p>{ownersTrust.saleCase.result}</p></Reveal>}
+          {ownersTrust.expert.verified && ['name', 'role', 'bio', 'photo'].every(key => ownersTrust.expert[key]) && <Reveal className={s.expert}><div className={s.expertPhoto}><Image src={ownersTrust.expert.photo} alt={ownersTrust.expert.name} fill sizes="(max-width: 560px) 120px, 180px" /></div><div><h3>{ownersTrust.expert.name}</h3><span>{ownersTrust.expert.role}</span><p>{ownersTrust.expert.bio}</p></div></Reveal>}
+          {ownersTrust.saleCase.verified && ['title', 'context', 'approach', 'result'].every(key => ownersTrust.saleCase[key]) && <Reveal className={s.saleCase}><span className={s.eyebrow}>РЕАЛЬНИЙ КЕЙС ПРОДАЖУ</span><h3>{ownersTrust.saleCase.title}</h3><p>{ownersTrust.saleCase.context}</p><p>{ownersTrust.saleCase.approach}</p><p>{ownersTrust.saleCase.result}</p></Reveal>}
         </div>
       </section>
 
@@ -349,7 +349,7 @@ export default function OwnersLanding() {
         ['03', 'Персональний розбір', 'Розглянемо ціну, конкурентів і сценарії. Ви отримаєте рекомендації для наступного кроку.'],
       ].map(([number, title, text], i) => <Reveal className={s.processItem} key={number} delay={i * 0.1}><div className={s.processNumber}>{number}<ArrowRight size={20} strokeWidth={1} /></div><h3>{title}</h3><p>{text}</p></Reveal>)}</div></div></section>
 
-      <section data-placement="request" className={`${s.section} ${s.request}`} aria-labelledby="request-title"><div className={`${s.container} ${s.requestGrid}`}><Reveal className={s.requestCopy}><span className={s.eyebrow}>ВАША КВАРТИРА. ВАШ НАСТУПНИЙ КРОК.</span><h2 id="request-title">Почніть<br />із розуміння<br /><em>можливостей.</em></h2><p>Залиште запит на персональний розбір. Обговоримо вашу ситуацію та допоможемо побачити картину продажу.</p><div className={s.requestChecks}><span><Check size={17} /> Аналіз саме вашої квартири</span><span><Check size={17} /> Зрозумілі аргументи щодо ціни</span><span><Check size={17} /> Рішення про співпрацю — за вами</span></div><a className={s.requestPhone} href={`tel:${PHONE}`}><span className={s.phoneCircle}><Phone size={19} strokeWidth={1.4} /></span><span><small>ВІДДАЄТЕ ПЕРЕВАГУ РОЗМОВІ?</small><strong>067 985 09 11</strong></span><ArrowUpRight size={19} /></a></Reveal><div ref={requestRef} id="request"><Reveal><RequestForm track={track} getAttribution={getAttribution} /></Reveal></div></div></section>
+      <section data-placement="request" className={`${s.section} ${s.request}`} aria-labelledby="request-title"><div className={`${s.container} ${s.requestGrid}`}><Reveal className={s.requestCopy}><span className={s.eyebrow}>ВАША КВАРТИРА. ВАШ НАСТУПНИЙ КРОК.</span><h2 id="request-title">Почніть<br />із розуміння<br /><em>можливостей.</em></h2><p>Залиште запит на персональний розбір. Обговоримо вашу ситуацію та допоможемо побачити картину продажу.</p><div className={s.requestChecks}><span><Check size={17} /> Аналіз саме вашої квартири</span><span><Check size={17} /> Зрозумілі аргументи щодо ціни</span><span><Check size={17} /> Рішення про співпрацю — за вами</span></div><a className={s.requestPhone} href={`tel:${PHONE}`}><span className={s.phoneCircle}><Phone size={19} strokeWidth={1.4} /></span><span><small>ВІДДАЄТЕ ПЕРЕВАГУ РОЗМОВІ?</small><strong>{PHONE_LABEL}</strong></span><ArrowUpRight size={19} /></a></Reveal><div ref={requestRef} id="request"><Reveal><RequestForm track={track} getAttribution={getAttribution} /></Reveal></div></div></section>
 
       <section id="faq" data-placement="faq" className={`${s.section} ${s.faq}`} aria-labelledby="faq-title">
         <div className={`${s.container} ${s.faqGrid}`}>
@@ -378,7 +378,7 @@ export default function OwnersLanding() {
       <PrivacyChoices consent={consent} onChange={updateConsent} />
     </div>
 
-    <footer data-placement="footer" className={s.footer}><div className={s.container}><div className={s.footerTop}><Brand footer /><p>Продумані рішення<br />для вашої нерухомості.</p><a href={`tel:${PHONE}`}>067 985 09 11 <ArrowUpRight size={18} /></a></div><div className={s.footerBottom}><span>© {new Date().getFullYear()} KARAMAX. Львів.</span><div><Link href="/">Головна</Link><Link href="/views">Квартири у продажу</Link><a href="#request">Персональний розбір</a><a href="#owners-privacy" data-privacy-link>Приватність</a></div></div><p className={s.photoCredit}>Фото інтер’єрів: Unsplash. Використані для ілюстрації.</p></div></footer>
+    <footer data-placement="footer" className={s.footer}><div className={s.container}><div className={s.footerTop}><Brand footer /><p>Продумані рішення<br />для вашої нерухомості.</p><a href={`tel:${PHONE}`}>{PHONE_LABEL} <ArrowUpRight size={18} /></a></div><div className={s.footerBottom}><span>© {new Date().getFullYear()} KARAMAX. Львів.</span><div><Link href="/">Головна</Link><Link href="/views">Квартири у продажу</Link><a href="#request">Персональний розбір</a><a href="#owners-privacy" data-privacy-link>Приватність</a></div></div><p className={s.photoCredit}>Фото інтер’єрів: Unsplash. Використані для ілюстрації.</p></div></footer>
     <div data-placement="mobile_sticky" className={`${s.mobileSticky} ${stickyVisible ? s.mobileStickyVisible : ''}`} inert={!stickyVisible ? '' : undefined} aria-hidden={!stickyVisible}><a href={`tel:${PHONE}`} aria-label="Зателефонувати в KARAMAX"><Phone size={20} /></a><a href="#request">Отримати розбір <ArrowUpRight size={18} /></a></div>
   </div>;
 }

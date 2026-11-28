@@ -8,7 +8,7 @@ import { ArrowDown, ArrowRight, ArrowUpRight, Building2, ChartNoAxesCombined, Ch
 import { ATTRIBUTION_KEYS, normalizeOwnerPhone } from '@/utils/owners/request.mjs';
 import s from './owners.module.css';
 
-const PHONE = '+380679850911';
+import { SITE_PHONE as PHONE, SITE_PHONE_DISPLAY as PHONE_LABEL } from '@/config/siteContact';
 const scenarios = [
   { id: 'speed', number: '01', label: 'Пріоритет — швидкість', title: 'Коли час має значення.', description: 'Визначаємо конкурентну стартову ціну та зосереджуємо рекламу на покупцях, готових до рішення. Обговорюємо, який торг відповідає вашому пріоритету.', note: 'Підійде, якщо ви плануєте переїзд або наступну покупку.', bars: [42, 90, 44], tags: ['Конкурентна ціна', 'Активне просування', 'Готовність до переговорів'] },
   { id: 'balance', number: '02', label: 'Баланс ціни та часу', title: 'Продуманий вихід на ринок.', description: 'Зіставляємо вашу квартиру з конкурентами, готуємо презентацію та визначаємо обґрунтовану стартову ціну. Оцінюємо відгук покупців і коригуємо план за результатами.', note: 'Підійде, якщо хочете обґрунтовану ціну й керований процес.', bars: [70, 65, 65], tags: ['Аналіз конкурентів', 'Сильна презентація', 'Рішення на основі попиту'] },
@@ -169,7 +169,7 @@ function RequestForm() {
       {error && <p className={s.formError} role="alert" ref={errorRef} tabIndex={-1}>{error}</p>}
       <div className={s.formActions}>{step === 2 && <button type="button" className={s.backButton} disabled={busy} onClick={() => { setStep(1); setError(''); }}>Назад</button>}<button className={s.button} type="submit" disabled={busy}>{busy ? <><LoaderCircle className={s.spinner} size={18} /> Надсилаємо…</> : <>{step === 1 ? 'Продовжити' : 'Отримати мій розбір'}<ArrowUpRight size={19} aria-hidden="true" /></>}</button></div>
       <p className={s.formFootnote}><ShieldCheck size={15} aria-hidden="true" /> Безкоштовно. Без зобов’язання укладати договір.</p>
-      <details className={s.privacy}><summary>Як ми використовуємо ваші дані</summary><p>Контактні дані та параметри квартири отримує команда KARAMAX для відповіді на цей запит і підготовки розбору. Разом із заявкою зберігаємо рекламні мітки, якщо вони є. Ця згода не є підпискою на рекламні розсилки. Щоб уточнити, змінити або видалити надані дані, зверніться за номером <a href={`tel:${PHONE}`}>067 985 09 11</a>.</p></details>
+      <details className={s.privacy}><summary>Як ми використовуємо ваші дані</summary><p>Контактні дані та параметри квартири отримує команда KARAMAX для відповіді на цей запит і підготовки розбору. Разом із заявкою зберігаємо рекламні мітки, якщо вони є. Ця згода не є підпискою на рекламні розсилки. Щоб уточнити, змінити або видалити надані дані, зверніться за номером <a href={`tel:${PHONE}`}>{PHONE_LABEL}</a>.</p></details>
     </form>
   </div>;
 }
@@ -220,7 +220,7 @@ export default function OwnersLanding() {
           <span className={s.headerTagline}>Вміємо продавати<br />нерухомість.</span>
         </div>
         <nav className={s.desktopNav} aria-label="Навігація сторінкою"><a href="#analysis">Ваш розбір</a><a href="#strategy">Стратегії</a><a href="#process">Як це працює</a></nav>
-        <div className={s.headerActions}><a className={s.phone} href={`tel:${PHONE}`}><Phone size={15} aria-hidden="true" /><span>067 985 09 11</span></a><a href="#request" className={s.headerCta}>Отримати розбір <ArrowUpRight size={15} /></a><button ref={menuButton} type="button" className={s.menuButton} aria-label={menuOpen ? 'Закрити меню' : 'Відкрити меню'} aria-expanded={menuOpen} aria-controls="owners-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X /> : <Menu />}</button></div>
+        <div className={s.headerActions}><a className={s.phone} href={`tel:${PHONE}`}><Phone size={15} aria-hidden="true" /><span>{PHONE_LABEL}</span></a><a href="#request" className={s.headerCta}>Отримати розбір <ArrowUpRight size={15} /></a><button ref={menuButton} type="button" className={s.menuButton} aria-label={menuOpen ? 'Закрити меню' : 'Відкрити меню'} aria-expanded={menuOpen} aria-controls="owners-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X /> : <Menu />}</button></div>
       </div>
       <div className={s.mobileTagline}>Вміємо продавати нерухомість.</div>
       {menuOpen && <nav id="owners-mobile-nav" className={s.mobileNav} aria-label="Мобільна навігація">{[['#analysis', 'Ваш персональний розбір'], ['#strategy', 'Три стратегії продажу'], ['#process', 'Як це працює'], ['#faq', 'Поширені запитання'], ['#request', 'Отримати мій розбір']].map(([href, text]) => <a key={href} href={href} onClick={() => setMenuOpen(false)}>{text}<ArrowUpRight size={18} /></a>)}</nav>}
@@ -273,7 +273,7 @@ export default function OwnersLanding() {
         ['03', 'Персональний розбір', 'Розглянемо ціну, конкурентів і сценарії. Ви отримаєте рекомендації для наступного кроку.'],
       ].map(([number, title, text], i) => <Reveal className={s.processItem} key={number} delay={i * 0.1}><div className={s.processNumber}>{number}<ArrowRight size={20} strokeWidth={1} /></div><h3>{title}</h3><p>{text}</p></Reveal>)}</div></div></section>
 
-      <section ref={requestRef} className={`${s.section} ${s.request}`} aria-labelledby="request-title"><div className={`${s.container} ${s.requestGrid}`}><Reveal className={s.requestCopy}><span className={s.eyebrow}>ВАША КВАРТИРА. ВАШ НАСТУПНИЙ КРОК.</span><h2 id="request-title">Почніть<br />із розуміння<br /><em>можливостей.</em></h2><p>Залиште запит на персональний розбір. Обговоримо вашу ситуацію та допоможемо побачити картину продажу.</p><div className={s.requestChecks}><span><Check size={17} /> Аналіз саме вашої квартири</span><span><Check size={17} /> Зрозумілі аргументи щодо ціни</span><span><Check size={17} /> Рішення про співпрацю — за вами</span></div><a className={s.requestPhone} href={`tel:${PHONE}`}><span className={s.phoneCircle}><Phone size={19} strokeWidth={1.4} /></span><span><small>ВІДДАЄТЕ ПЕРЕВАГУ РОЗМОВІ?</small><strong>067 985 09 11</strong></span><ArrowUpRight size={19} /></a></Reveal><Reveal id="request"><RequestForm /></Reveal></div></section>
+      <section ref={requestRef} className={`${s.section} ${s.request}`} aria-labelledby="request-title"><div className={`${s.container} ${s.requestGrid}`}><Reveal className={s.requestCopy}><span className={s.eyebrow}>ВАША КВАРТИРА. ВАШ НАСТУПНИЙ КРОК.</span><h2 id="request-title">Почніть<br />із розуміння<br /><em>можливостей.</em></h2><p>Залиште запит на персональний розбір. Обговоримо вашу ситуацію та допоможемо побачити картину продажу.</p><div className={s.requestChecks}><span><Check size={17} /> Аналіз саме вашої квартири</span><span><Check size={17} /> Зрозумілі аргументи щодо ціни</span><span><Check size={17} /> Рішення про співпрацю — за вами</span></div><a className={s.requestPhone} href={`tel:${PHONE}`}><span className={s.phoneCircle}><Phone size={19} strokeWidth={1.4} /></span><span><small>ВІДДАЄТЕ ПЕРЕВАГУ РОЗМОВІ?</small><strong>{PHONE_LABEL}</strong></span><ArrowUpRight size={19} /></a></Reveal><Reveal id="request"><RequestForm /></Reveal></div></section>
 
       <section id="faq" className={`${s.section} ${s.faq}`} aria-labelledby="faq-title">
         <div className={`${s.container} ${s.faqGrid}`}>
@@ -301,7 +301,7 @@ export default function OwnersLanding() {
       </section>
     </div>
 
-    <footer className={s.footer}><div className={s.container}><div className={s.footerTop}><Brand footer /><p>Продумані рішення<br />для вашої нерухомості.</p><a href={`tel:${PHONE}`}>067 985 09 11 <ArrowUpRight size={18} /></a></div><div className={s.footerBottom}><span>© {new Date().getFullYear()} KARAMAX. Львів.</span><div><Link href="/">Головна</Link><Link href="/views">Квартири у продажу</Link><a href="#request">Персональний розбір</a></div></div><p className={s.photoCredit}>Фото інтер’єрів: Unsplash. Використані для ілюстрації.</p></div></footer>
+    <footer className={s.footer}><div className={s.container}><div className={s.footerTop}><Brand footer /><p>Продумані рішення<br />для вашої нерухомості.</p><a href={`tel:${PHONE}`}>{PHONE_LABEL} <ArrowUpRight size={18} /></a></div><div className={s.footerBottom}><span>© {new Date().getFullYear()} KARAMAX. Львів.</span><div><Link href="/">Головна</Link><Link href="/views">Квартири у продажу</Link><a href="#request">Персональний розбір</a></div></div><p className={s.photoCredit}>Фото інтер’єрів: Unsplash. Використані для ілюстрації.</p></div></footer>
     <div className={`${s.mobileSticky} ${scrolled && !formVisible ? s.mobileStickyVisible : ''}`} inert={!scrolled || formVisible ? '' : undefined} aria-hidden={!scrolled || formVisible}><a href={`tel:${PHONE}`} aria-label="Зателефонувати в KARAMAX"><Phone size={20} /></a><a href="#request">Отримати мій розбір <ArrowUpRight size={18} /></a></div>
   </div>;
 }

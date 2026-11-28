@@ -5,6 +5,7 @@ import connectDB from '@/config/database';
 import Navodka from '@/models/Navodka';
 import { notifyOwnerRequest } from '@/utils/telegram/service';
 import { createOwnerRequestLimiter, ownerRequestToNavodka, validateOwnerRequest } from '@/utils/owners/request.mjs';
+import { SITE_PHONE_DISPLAY } from '@/config/siteContact';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,7 +48,7 @@ export async function POST(request) {
   if (!allowRequest(createHash('sha256').update(address).digest('hex'))) {
     return json({ error: 'Забагато спроб. Спробуйте через 15 хвилин або зателефонуйте нам.' }, 429, { 'Retry-After': '900' });
   }
-  if (!process.env.MONGODB_URI) return json({ error: 'Форма тимчасово недоступна. Зателефонуйте: 067 985 09 11.' }, 503);
+  if (!process.env.MONGODB_URI) return json({ error: `Форма тимчасово недоступна. Зателефонуйте: ${SITE_PHONE_DISPLAY}.` }, 503);
 
   try {
     await connectDB();
@@ -72,6 +73,6 @@ export async function POST(request) {
   } catch (error) {
     // Do not write submitted contacts or database connection details into logs.
     console.error('Owner request could not be saved:', error?.name || 'UnknownError');
-    return json({ error: 'Не вдалося зберегти заявку. Спробуйте ще раз або зателефонуйте: 067 985 09 11.' }, 500);
+    return json({ error: `Не вдалося зберегти заявку. Спробуйте ще раз або зателефонуйте: ${SITE_PHONE_DISPLAY}.` }, 500);
   }
 }

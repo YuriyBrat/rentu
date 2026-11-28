@@ -27,7 +27,7 @@ function buildHunterBookmarklet(origin) {
 }
 
 function buildResetTokenBookmarklet() {
-   const code = `(()=>{localStorage.removeItem('karamax_reamak_import_token');alert('Karamax REAMAK token очищено. Запусти Hunter ще раз і введи новий токен.');})()`;
+   const code = `(()=>{localStorage.removeItem('karamax_reamak_import_token');alert('Збережене кодове слово скинуто. Під час наступного імпорту введи кодове слово, отримане в адміністратора.');})()`;
    return `javascript:${encodeURIComponent(code)}`;
 }
 
@@ -137,12 +137,13 @@ export default function ReamakHunterPage() {
                   <Stack direction="row" spacing={1} alignItems="center">
                      <KeyRoundedIcon sx={{ color: theme.accent }} />
                      <Typography variant="h6" sx={{ fontWeight: 900, color: theme.text }}>
-                        Токен
+                        Кодове слово
                      </Typography>
                   </Stack>
                   <Typography sx={{ color: theme.textSoft }}>
-                     Перший запуск Hunter на REAMAK попросить токен і збереже його в localStorage саме на сайті REAMAK.
-                     Якщо токен змінився, перетягни другу кнопку або натисни її на REAMAK.
+                     Отримай кодове слово в адміністратора. Під час першого імпорту через Alt+клік Hunter попросить
+                     ввести його в окремому вікні. Браузер запам’ятає кодове слово для наступних імпортів.
+                     Якщо його змінили або ввели неправильно, додай кнопку скидання до закладок і запусти її на сайті REAMAK.
                   </Typography>
                   <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }}>
                      <Button
@@ -155,7 +156,7 @@ export default function ReamakHunterPage() {
                            '&:hover': { bgcolor: '#64748b' },
                         }}
                      >
-                        Скинути REAMAK токен
+                        Скинути кодове слово
                      </Button>
                      <Button
                         type="button"
@@ -164,7 +165,7 @@ export default function ReamakHunterPage() {
                         onClick={() => copy(resetBookmarklet, 'reset')}
                         sx={{ borderColor: theme.border, color: theme.text, borderRadius: 1.5, minHeight: 46 }}
                      >
-                        {copied === 'reset' ? 'Скопійовано' : 'Скопіювати reset'}
+                        {copied === 'reset' ? 'Скопійовано' : 'Скопіювати код скидання'}
                      </Button>
                   </Stack>
                </Stack>
@@ -176,10 +177,12 @@ export default function ReamakHunterPage() {
                      Як користуватись
                   </Typography>
                   <Divider sx={{ borderColor: theme.border }} />
-                  <Typography sx={{ color: theme.textSoft }}>1. Перетягни кнопку Karamax REAMAK Hunter на панель закладок.</Typography>
-                  <Typography sx={{ color: theme.textSoft }}>2. Відкрий REAMAK, розгорни потрібне оголошення через “Детальніше”.</Typography>
-                  <Typography sx={{ color: theme.textSoft }}>3. Натисни закладку Hunter. Курсор стане режимом вибору.</Typography>
-                  <Typography sx={{ color: theme.textSoft }}>4. Затисни Alt і клікни по верхньому рядку або по деталях об'єкта.</Typography>
+                  <Typography sx={{ color: theme.textSoft }}>1. Отримай кодове слово в адміністратора.</Typography>
+                  <Typography sx={{ color: theme.textSoft }}>2. Перетягни кнопку Karamax REAMAK Hunter на панель закладок.</Typography>
+                  <Typography sx={{ color: theme.textSoft }}>3. Відкрий REAMAK, розгорни потрібне оголошення через “Детальніше”.</Typography>
+                  <Typography sx={{ color: theme.textSoft }}>4. Натисни закладку Hunter. Курсор стане режимом вибору.</Typography>
+                  <Typography sx={{ color: theme.textSoft }}>5. Затисни Alt і клікни по верхньому рядку або по деталях об'єкта.</Typography>
+                  <Typography sx={{ color: theme.textSoft }}>6. Під час першого імпорту введи отримане кодове слово у вікні Hunter.</Typography>
                </Stack>
             </Box>
 
