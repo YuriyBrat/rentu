@@ -85,6 +85,7 @@ function RequestForm({ track, getAttribution }) {
   const heading = useRef(null);
   const errorRef = useRef(null);
   const submitting = useRef(false);
+  const submitted = useRef(false);
   const controller = useRef(null);
   const previousStep = useRef(1);
 
@@ -106,7 +107,7 @@ function RequestForm({ track, getAttribution }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || submitted.current) return;
     setError('');
     if (step === 1) {
       if (values.location.trim().length < 3) { setError('Вкажіть район або вулицю квартири.'); return; }
@@ -129,9 +130,10 @@ function RequestForm({ track, getAttribution }) {
         signal: controller.current.signal,
       });
       const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.error || 'Не вдалося надіслати заявку. Спробуйте ще раз.');
+      if (!response.ok || result.success !== true) throw new Error(result.error || 'Не вдалося надіслати заявку. Спробуйте ще раз.');
+      submitted.current = true;
       setDone(true);
-      track('owners_submit_success', 'request', 'form');
+      track('owners_submit_success', 'request', result.conversionId);
     } catch (err) {
       setError(err.name === 'AbortError' ? 'Не отримали підтвердження вчасно. Зателефонуйте нам або повторіть спробу трохи пізніше.' : err.message || 'Перевірте підключення до інтернету та спробуйте ще раз.');
     } finally {

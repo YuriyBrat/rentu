@@ -13,12 +13,13 @@ function browser() {
   return { document: { scripts, getElementById: id => scripts.find(script => script.id === id), createElement: () => ({}), head: { appendChild: script => scripts.push(script) } } };
 }
 const config = { ga4: 'G-TEST123', ads: 'AW-123456', adsLabel: 'test-label', meta: '123456' };
+const conversionId = 'a'.repeat(64);
 
 test('optional tracking and acquisition storage remain off until permission', () => {
   const win = browser(), store = storage();
   const tracker = createOwnersAnalytics(win, config);
   tracker.setConsent({});
-  tracker.event('owners_submit_success', 'request', 'form');
+  tracker.event('owners_submit_success', 'request', conversionId);
   assert.equal(win.document.scripts.length, 0);
   assert.equal(win.dataLayer, undefined);
   const read = createOwnersAttribution('https://karamax.com.ua/owners?utm_source=google&gclid=secret&email=private#name', store);
@@ -52,7 +53,7 @@ test('view, form milestones, and confirmed conversion deduplicate; events contai
   for (let i = 0; i < 2; i++) {
     tracker.event('owners_form_start', 'request', 'form');
     tracker.event('owners_step_2', 'request', 'form');
-    tracker.event('owners_submit_success', 'request', 'form');
+    tracker.event('owners_submit_success', 'request', conversionId);
   }
   tracker.event('owners_phone_click', '+380679850911');
   tracker.event('forged', 'request');
@@ -76,4 +77,94 @@ test('fbclid and sanitized landing context reach the existing CRM description', 
   assert.match(lead.description, /landing_page: https:\/\/karamax.com.ua\/owners/);
   assert.ok(!lead.description.includes('private'));
   assert.equal(lead.source, 'Сайт /owners');
+});
+
+const googleConversions = win => (win.dataLayer || []).filter(item => item[0] === 'event' && item[1] === 'conversion');
+
+test('page views, clicks, form milestones and success without a server identifier cannot convert', () => {
+  const win = browser(), tracker = createOwnersAnalytics(win, config);
+  tracker.setConsent({ analytics: true, ads: true });
+  for (const name of ['owners_view', 'owners_cta_click', 'owners_form_start', 'owners_step_2', 'owners_phone_click']) tracker.event(name, 'request', conversionId);
+  for (const id of [undefined, '', 'form', '+380679850911', 'a'.repeat(63), {}, conversionId + '?name=private']) tracker.event('owners_submit_success', 'request', id);
+  assert.equal(googleConversions(win).length, 0);
+  assert.ok(!(win.dataLayer || []).some(item => item.event === 'owners_submit_success'));
+});
+
+test('Ads permission works independently of analytics; a conversion carries only fixed context and an opaque ID', () => {
+  const win = browser(), tracker = createOwnersAnalytics(win, config);
+  tracker.setConsent({ ads: true, analytics: false });
+  tracker.event('owners_submit_success', 'private customer input', conversionId);
+  const calls = googleConversions(win);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][2], {
+    send_to: 'AW-123456/test-label', transaction_id: conversionId,
+    page_location: 'https://karamax.com.ua/owners', page_referrer: '',
+  });
+  assert.ok(!win.dataLayer.some(item => item[0] === 'config' && item[1] === config.ga4));
+  assert.ok(!win.dataLayer.some(item => item[0] === 'set' && item[1] === 'user_data'));
+  assert.ok(win.dataLayer.filter(item => item[0] === 'config').every(item => item[2].allow_enhanced_conversions === false));
+});
+
+test('tracker recreation and repeated consent do not resend a saved lead, while another saved lead converts', () => {
+  const win = browser();
+  for (let i = 0; i < 3; i++) {
+    const tracker = createOwnersAnalytics(win, config);
+    tracker.setConsent({ analytics: true, ads: true });
+    tracker.event('owners_submit_success', 'request', conversionId);
+    tracker.event('owners_submit_success', 'request', conversionId);
+  }
+  assert.equal(googleConversions(win).length, 1);
+  assert.equal(win.dataLayer.filter(item => item.event === 'owners_submit_success').length, 1);
+  const tracker = createOwnersAnalytics(win, config);
+  tracker.setConsent({ ads: true });
+  tracker.event('owners_submit_success', 'request', 'b'.repeat(64));
+  assert.equal(googleConversions(win).length, 2);
+  assert.equal(win.document.scripts.filter(script => script.src.includes('/gtag/js')).length, 1);
+  assert.equal(win.dataLayer.filter(item => item[0] === 'config' && item[1] === config.ads).length, 1);
+});
+
+test('analytics-only consent cannot convert and later advertising permission does not replay a submission', () => {
+  const win = browser(), tracker = createOwnersAnalytics(win, config);
+  tracker.setConsent({ analytics: true, ads: false });
+  tracker.event('owners_submit_success', 'request', conversionId);
+  assert.equal(googleConversions(win).length, 0);
+  assert.ok(!win.document.scripts.some(script => script.src.includes(config.ads)));
+  tracker.setConsent({ analytics: true, ads: true });
+  assert.equal(googleConversions(win).length, 0);
+});
+
+test('revoking advertising permission blocks subsequent conversions and updates Consent Mode v2', () => {
+  const win = browser(), tracker = createOwnersAnalytics(win, config);
+  tracker.setConsent({ ads: true });
+  const first = win.dataLayer[0];
+  assert.equal(first[0], 'consent');
+  assert.equal(first[1], 'default');
+  assert.ok(Object.values(first[2]).every(value => value === 'denied'));
+  tracker.setConsent({ analytics: true, ads: false });
+  tracker.event('owners_submit_success', 'request', conversionId);
+  assert.equal(googleConversions(win).length, 0);
+  const updates = win.dataLayer.filter(item => item[0] === 'consent' && item[1] === 'update');
+  assert.deepEqual(updates.at(-1)[2], { analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
+  tracker.setConsent({ ads: true });
+  assert.equal(googleConversions(win).length, 0);
+});
+
+test('an existing Google tag loader is reused for both Ads and GA4', () => {
+  const win = browser();
+  win.document.scripts.push({ src: 'https://www.googletagmanager.com/gtag/js?id=G-EXISTING' });
+  const tracker = createOwnersAnalytics(win, { ...config, meta: '' });
+  tracker.setConsent({ analytics: true, ads: true });
+  tracker.setConsent({ analytics: true, ads: true });
+  tracker.event('owners_submit_success', 'request', conversionId);
+  assert.equal(win.document.scripts.length, 1);
+  assert.equal(googleConversions(win).length, 1);
+});
+
+test('missing or invalid Ads settings keep conversion tracking disabled', () => {
+  for (const patch of [{ ads: '' }, { ads: 'GTM-TDZLS75G' }, { adsLabel: '' }, { adsLabel: 'bad/label' }]) {
+    const win = browser(), tracker = createOwnersAnalytics(win, { ...config, ...patch });
+    tracker.setConsent({ ads: true });
+    tracker.event('owners_submit_success', 'request', conversionId);
+    assert.equal(googleConversions(win).length, 0, JSON.stringify(patch));
+  }
 });

@@ -4,8 +4,9 @@ const placements = new Set(['hero', 'header', 'mobile_menu', 'mobile_sticky', 'a
 const canonical = 'https://karamax.com.ua/owners';
 export const ownersAnalyticsConfig = {
   ga4: process.env.NEXT_PUBLIC_OWNERS_GA4_ID || '',
-  ads: process.env.NEXT_PUBLIC_OWNERS_GOOGLE_ADS_ID || '',
-  adsLabel: process.env.NEXT_PUBLIC_OWNERS_GOOGLE_ADS_LABEL || '',
+  // Existing Ads action: «Надсилання форми для лідів». Empty overrides disable it.
+  ads: process.env.NEXT_PUBLIC_OWNERS_GOOGLE_ADS_ID ?? 'AW-18580491912',
+  adsLabel: process.env.NEXT_PUBLIC_OWNERS_GOOGLE_ADS_LABEL ?? 'Y_eECPWtsMEdEIid75tF',
   meta: process.env.NEXT_PUBLIC_OWNERS_META_PIXEL_ID || '',
 };
 
@@ -62,13 +63,19 @@ function configure(win, consent, config) {
 export function createOwnersAnalytics(win, config = ownersAnalyticsConfig) {
   let consent = { analytics: false, ads: false };
   const sentAnalytics = new Set(), sentAds = new Set();
+  // Survive tracker recreation / React remounts without storing client data.
+  const conversions = win.__karamaxOwnersConversions ||= { analytics: new Set(), ads: new Set() };
   function event(name, placement = 'other', onceKey) {
     if (!OWNERS_EVENTS.has(name)) return;
+    const conversion = name === 'owners_submit_success';
+    // Success must carry the opaque identifier returned after CRM persistence.
+    if (conversion && (typeof onceKey !== 'string' || !/^[a-f0-9]{64}$/.test(onceKey))) return;
     const params = { form_location: 'owners', placement: placements.has(placement) ? placement : 'other' };
     const key = onceKey ? `${name}:${onceKey}` : null;
     const ids = configure(win, consent, config);
-    if (consent.analytics && (!key || !sentAnalytics.has(key))) {
+    if (consent.analytics && (!key || !sentAnalytics.has(key)) && (!conversion || !conversions.analytics.has(onceKey))) {
       if (key) sentAnalytics.add(key);
+      if (conversion) conversions.analytics.add(onceKey);
       win.dataLayer ||= [];
       win.dataLayer.push({ event: name, ...params });
       if (ids.ga4) win.gtag('event', name, { ...params, send_to: ids.ga4, page_location: canonical, page_referrer: '' });
@@ -78,7 +85,10 @@ export function createOwnersAnalytics(win, config = ownersAnalyticsConfig) {
     if (consent.ads && (!key || !sentAds.has(key))) {
       if (key) sentAds.add(key);
       if (ids.meta) win.fbq('trackSingleCustom', ids.meta, name, params);
-      if (name === 'owners_submit_success' && ids.ads && /^[A-Za-z0-9_-]+$/.test(config.adsLabel)) win.gtag('event', 'conversion', { send_to: `${ids.ads}/${config.adsLabel}`, page_location: canonical, page_referrer: '' });
+      if (conversion && ids.ads && /^[A-Za-z0-9_-]+$/.test(config.adsLabel) && !conversions.ads.has(onceKey)) {
+        conversions.ads.add(onceKey);
+        win.gtag('event', 'conversion', { send_to: `${ids.ads}/${config.adsLabel}`, transaction_id: onceKey, page_location: canonical, page_referrer: '' });
+      }
     }
   }
   return {

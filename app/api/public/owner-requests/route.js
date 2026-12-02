@@ -69,7 +69,9 @@ export async function POST(request) {
       // The lead remains saved; its requested/queued timestamps allow recovery.
       console.error('Owner request saved; Telegram notification awaits recovery.');
     }
-    return json({ success: true }, 201);
+    // Opaque, stable per saved lead; no contact data or raw CRM ID reaches Ads.
+    const conversionId = createHash('sha256').update(`owners:${lead._id}`).digest('hex');
+    return json({ success: true, conversionId }, 201);
   } catch (error) {
     // Do not write submitted contacts or database connection details into logs.
     console.error('Owner request could not be saved:', error?.name || 'UnknownError');
